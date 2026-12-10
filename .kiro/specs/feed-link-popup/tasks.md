@@ -68,7 +68,7 @@
   - _Boundary: SelectLatest_
   - _Requirements: 4.3, 4.4, 4.8_
 
-- [ ] 3.6 (P) 日時を「YYYY-MM-DD HH:mm」形式のローカル日時に書式化する
+- [x] 3.6 (P) 日時を「YYYY-MM-DD HH:mm」形式のローカル日時に書式化する
   - 完了条件: 1.1 で固定した Asia/Tokyo のタイムゾーンで、UTC の日時が日本時間の「YYYY-MM-DD HH:mm」になるテストが通る
   - _Boundary: FormatDate_
   - _Requirements: 4.7_
@@ -184,4 +184,5 @@
 - Atom の html 型のタイトルは、`script` と `style` を取り除いてからテキストを取り出す（設計の `body.textContent` を、承認のうえで改良した）。RSS、`text` 型、`xhtml` 型、型なしのタイトルは、マークアップを文字列のまま扱う（要件 4.14）
 - 既知の許容事項: `http://user:pass@host/` のような資格情報付きの URL は除外しない（http(s) として有効で、要件にも禁止がない）。ゼロ幅文字（U+200B）だけのタイトルは空とは見なされず、そのまま表示される（まれなので許容）
 - **3.5 の結果**: `selectLatest(items, max = MAX_ITEMS)` は新しい配列を返し、入力と各記事は変更しない。`max` は小数なら切り捨て、負数と NaN は 0（空配列）、Infinity は全件。日時が同じで `order` も同じ記事は、安定ソートにより入力順を保つ。Invalid Date は日時なしとして扱う
+- **3.6 の結果**: ファイル名は設計書どおり `src/feed/format-date.ts`（エクスポートは `formatDateTime(date: Date): string`）。Invalid Date は空文字列を返す。日時のない記事（null）の扱いは 5.4 の UI 側で行い、この関数には null を渡さない。年は 4 桁に 0 埋めし、負の年は想定外（表示が崩れるが実用上は到達しない）
 
