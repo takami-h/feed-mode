@@ -1,7 +1,7 @@
 # Design Document: feed-link-popup
 
 ## Overview
-**Purpose**: 閲覧中のページで宣言されている RSS / Atom フィードを、購読せずにその場で取得し、最近の記事リンクを最大 10 件ポップアップに表示する。
+**Purpose**: 閲覧中のページで宣言されている RSS / Atom フィードを、購読せずにその場で取得し、最近の記事リンクを最大 10 件ポップアップに表示する。（拡張: 「もっと見る」で続きを 10 件ずつ表示する。詳細は `.kiro/specs/feed-link-popup-load-more/`）
 **Users**: 「このサイトの最近の記事をざっと見たい」閲覧者が、ツールバーのアイコンをクリックして使う。
 **Impact**: greenfield。Chrome 拡張機能（Manifest V3）を新しく作る。
 
@@ -22,7 +22,7 @@
 - アクティブタブからのフィード宣言の抽出（絶対 URL への解決、重複の除去）
 - フィードの取得（同一オリジンの判定、ホスト権限の確認と要求、10 秒のタイムアウト、リダイレクトによる失敗の判別、文字コードのデコード）
 - RSS 2.0 / RSS 1.0 / Atom を、正規化した `FeedItem` に変換する処理（日付の補正、リンクの解決と検証、タイトルの補完）
-- 記事の並べ替えと上位 10 件の抽出
+- 記事の並べ替えと上位 10 件の抽出（拡張 `feed-link-popup-load-more` で、全件を並べ替えて先頭から 10 件ずつ表示する形に変わった）
 - popup の状態遷移と描画、記事を新しいタブで開く処理
 - 許可要求中の一時状態（`chrome.storage.session` の `pending:<tabId>`）
 
@@ -396,6 +396,7 @@ export const MAX_ITEMS = 10;
 export function selectLatest(items: readonly FeedItem[], max?: number): FeedItem[];
 ```
 - 日付のある記事を日付の降順に並べ、同じ日付なら `order` の昇順にする。その後ろに、日付のない記事を `order` の昇順で並べる。先頭から `max`（既定は `MAX_ITEMS`）件を返す（4.3、4.4、4.8）
+- 拡張（`.kiro/specs/feed-link-popup-load-more/`）: Controller は `selectLatest(items, Infinity)` で全件を並べ替えて保持し、先頭の `MAX_ITEMS` 件から表示する
 
 ### net
 
@@ -521,13 +522,20 @@ export type PopupState =
   | { readonly kind: 'redirect-blocked'; readonly context: FeedContext }
   | { readonly kind: 'parse-failed'; readonly context: FeedContext }
   | { readonly kind: 'empty'; readonly context: FeedContext }
-  | { readonly kind: 'ready'; readonly context: FeedContext; readonly items: readonly FeedItem[] };
+  | {
+      readonly kind: 'ready';
+      readonly context: FeedContext;
+      readonly items: readonly FeedItem[]; // 表示する記事（並べ替え済みの全件の先頭から）。1 件以上
+      readonly total: number;              // 有効な記事の全件数。items.length <= total
+      readonly added: number;              // 直前の onShowMore で末尾に追加した件数。取得直後の表示では 0
+    };
 
 export interface PopupActions {
   onSelectFeed(url: string): void;
   onRequestPermission(): void;  // 同期関数。最初に requestHostAccess を呼ぶ
   onRetry(): void;
   onOpenItem(url: string, options: OpenTabOptions): void;
+  onShowMore(): void;  // 同期関数。取得し直さずに、続きの記事を最大 MAX_ITEMS 件追加して通知する
 }
 
 export interface ControllerDeps {
@@ -550,6 +558,8 @@ export function startController(deps: ControllerDeps, onState: (state: PopupStat
 - **起動**: `getActiveTab` が null、またはタブの URL がない、あるいは http(s) でない場合は `unavailable` にする（検出に進まない）
 - **想定外の例外**: 起動中など、`context` がまだないときの想定外の例外は、`fetch-failed`（`reason: 'network'`、`context: null`）にする。`context` が `null` のときの再試行は、起動処理からやり直す
 - **取得**: アクセスできる場合（タブと同一オリジン、または `hasHostAccess` が true）は `fetchFeed` を呼ぶ。`ok` なら `parseFeed(text, finalUrl, parser)` と `selectLatest` を行い、`ready`、`empty`、`parse-failed` のいずれかにする
+  - 拡張（`.kiro/specs/feed-link-popup-load-more/`）: `selectLatest(items, Infinity)` で並べ替えた全件を保持し、先頭の `MAX_ITEMS` 件を `ready`（`total` は全件数、`added: 0`）として通知する。保持した一覧は取得のたびに作り直すため、フィードの切り替えや再試行で表示は 10 件に戻る
+  - 拡張: `onShowMore` は取得し直さずに表示件数を最大 `MAX_ITEMS` 件増やし、増えた件数を `added` にして `ready` を通知する。一覧がない、または未表示の記事がないときは何もしない
   - `network` が返り、フィードがタブと同一オリジンで `hasHostAccess` が false の場合は、`needs-permission` にする（3.5）
 - **フィードの切り替えと再試行**: 古いリクエストの結果を捨てるため、取得のたびに世代番号を増やす。結果を受け取ったとき、世代番号が最新でなければ無視する
 - **許可要求**: `onRequestPermission` は、`requestHostAccess(origin)` を呼んだのと同じ同期処理の中で `savePending(tabId, {feedUrl, origin})` を呼ぶ。その後で両方の Promise を待つ。結果が true なら `clearPending` して取得する。false なら `denied: true` にして `clearPending` する
@@ -571,7 +581,8 @@ export function render(root: HTMLElement, state: PopupState, actions: PopupActio
 - フィードの選択: `<label for>` + ネイティブの `<select>`。フィードが 2 つ以上のときだけ表示する（2.3）。選択肢のラベルは `title ?? url`（2.2）
 - 状態メッセージ: `role="status"` の領域を、root ごとに 1 つだけ作って残す（同じノードを外さず、描画のたびに中身だけを入れ替える。スクリーンリーダーは、すでに DOM にあるライブリージョンの変化を読み上げるため）。メッセージと、必要に応じてボタン（許可する、もう一度許可する、再試行）やリンクを、その中に置く（3.4、3.8、3.11、3.13）
   - メッセージのない状態（記事一覧の表示中）では、領域を空のまま残す。空の領域は CSS の `:empty` で枠を消す（`display: none` にするとアクセシビリティツリーから外れるので使わない）
-  - DOM の順序は、フィードの選択 → 状態メッセージの領域 → `<progress>` または記事一覧
+  - DOM の順序は、フィードの選択 → 状態メッセージの領域 → `<progress>` または記事一覧（拡張: 記事一覧の後ろに「もっと見る」ボタン）
+  - 拡張（`.kiro/specs/feed-link-popup-load-more/`）: `ready` で `added > 0` のときは、領域に追加件数を知らせる visually-hidden のメッセージを置く
   - 読み込み中は、領域に「読み込み中…」のメッセージを置き、`<progress>`（値なし）は領域の外に置く。進捗の表示は読み上げさせない（3.2）
   - 表示文言は、`render.ts` が公開する定数 `MESSAGES` にまとめる
 - 記事一覧: `<ol>` の各項目に `<a href={url}>{title}</a>` と `<time datetime={ISO}>{YYYY-MM-DD HH:mm}</time>` を置く（4.5）。日時がない記事には `<time>` を出さない（4.8）
@@ -579,6 +590,7 @@ export function render(root: HTMLElement, state: PopupState, actions: PopupActio
   - `background` は、`auxclick` の場合、または `click` で `metaKey` か `ctrlKey` が押されている場合に true（5.4）
   - Enter キーではネイティブの `<a>` が click を発火するので、追加の処理は不要（5.2）
 - 転送による失敗（3.13）のリンクも、同じハンドラでフィードの URL を開く
+- 拡張（`.kiro/specs/feed-link-popup-load-more/`）: `ready` で `items.length < total` のときだけ、記事一覧の後ろに「もっと見る」ボタンを置き、押すと `actions.onShowMore()` を呼ぶ。`added > 0` のときは、追加した記事の先頭へフォーカスを移す
 
 **Implementation Notes**
 - 配色は `:root { color-scheme: light dark }` と `light-dark()` のトークンで定義し、`<meta name="color-scheme" content="light dark">` も指定する。`:focus-visible` のアウトラインは消さない
@@ -666,12 +678,12 @@ export function formatDateTime(date: Date): string; // ローカルタイムゾ�
   - 空のタイトルは URL になる（4.9）
   - Atom の `type="html"` のタイトルから `<script>` 付きの文字列を解析したとき、タグが除かれたテキストになる（4.14）
   - `parsererror` を検出し、ルート要素が RSS / Atom でない場合も `invalid` を返す（4.13）
-- **selectLatest**: 日付の降順に並び、日付なしの記事はフィード内の順序のまま末尾に置かれる。最大 10 件で、10 件未満ならすべて返す（4.3、4.4、4.8）
+- **selectLatest**: 日付の降順に並び、日付なしの記事はフィード内の順序のまま末尾に置かれる。最大 10 件で、10 件未満ならすべて返す（4.3、4.4、4.8）。`max` に `Infinity` を渡すと全件を返す（拡張 `feed-link-popup-load-more` が使う）
 - **extractFeedLinks**: jsdom の document に対して、type による絞り込み、`<base>` を考慮した相対 URL の解決、重複の除去、title の取り出しを検証する（1.1–1.3）
 - **formatDateTime**: タイムゾーンを固定した環境（`TZ=Asia/Tokyo`）で `YYYY-MM-DD HH:mm` 形式になる（4.7）
 
 ### Integration Tests（Controller。依存はすべてモック）
-- 同一オリジンのフィード: 許可を求めずに `ready` になり、10 件が表示される（3.1、3.3、4.3）
+- 同一オリジンのフィード: 許可を求めずに `ready` になり、10 件が表示される（3.1、3.3、4.3）。「もっと見る」の流れのテストは `.kiro/specs/feed-link-popup-load-more/` を参照
 - 別オリジンで未許可: `needs-permission` になる。許可ボタンを押すと、`requestHostAccess` が `await` より前に同期的に呼ばれ、許可されれば `ready`、拒否されれば `denied: true` になる（3.4、3.6–3.8、6.3）
 - `pending` があり許可済みの状態で起動すると、許可を求めずにそのフィードを取得する（3.9）
 - 同一オリジンで `network` が返り、`hasHostAccess` が false なら `needs-permission`、true なら `fetch-failed` になる（3.5、3.11）
