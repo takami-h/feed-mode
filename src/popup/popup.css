@@ -1,3 +1,144 @@
 :root {
   color-scheme: light dark;
+
+  --fm-bg: light-dark(#ffffff, #1b1f24);
+  --fm-text: light-dark(#1f2328, #e6edf3);
+  --fm-text-secondary: light-dark(#57606a, #9da7b3);
+  --fm-link: light-dark(#0550ae, #79b8ff);
+  --fm-accent: light-dark(#0969da, #58a6ff);
+  --fm-border: light-dark(#8c959f, #6e7781);
+  --fm-surface: light-dark(#f6f8fa, #262c34);
+  --fm-surface-border: light-dark(#d0d7de, #3d444d);
+  --fm-button-bg: light-dark(#0b57d0, #8ab4f8);
+  --fm-button-text: light-dark(#ffffff, #0b1d3a);
+  --fm-button-border: light-dark(#0b57d0, #8ab4f8);
+  --fm-focus: light-dark(#0969da, #79b8ff);
+  --fm-font: system-ui, -apple-system, 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  width: 380px;
+  margin: 0;
+  padding: 12px;
+  background-color: var(--fm-bg);
+  color: var(--fm-text);
+  font-family: var(--fm-font);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--fm-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--fm-focus);
+  outline-offset: 2px;
+}
+
+/* フィード選択（label と select を 1 行に並べる） */
+#app > div:not([role='status']) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+label {
+  flex: none;
+  color: var(--fm-text-secondary);
+}
+
+select {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--fm-border);
+  border-radius: 4px;
+  background-color: var(--fm-bg);
+  color: var(--fm-text);
+  font: inherit;
+}
+
+/* 記事一覧 */
+ol {
+  margin: 0;
+  padding: 0 0 0 1.75em;
+  list-style: decimal outside;
+}
+
+li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--fm-surface-border);
+}
+
+li:last-child {
+  border-bottom: 0;
+}
+
+li::marker {
+  color: var(--fm-text-secondary);
+}
+
+time {
+  display: block;
+  color: var(--fm-text-secondary);
+  font-size: 12px;
+}
+
+/* 状態表示 */
+[role='status'] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--fm-surface-border);
+  border-radius: 6px;
+  background-color: var(--fm-surface);
+  color: var(--fm-text);
+}
+
+button {
+  min-height: 32px;
+  padding: 4px 14px;
+  border: 1px solid var(--fm-button-border);
+  border-radius: 4px;
+  background-color: var(--fm-button-bg);
+  color: var(--fm-button-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+progress {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  accent-color: var(--fm-accent);
 }
