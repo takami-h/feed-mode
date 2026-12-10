@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "feed-mode",
+  "version": "0.1.0",
+  "minimum_chrome_version": "123",
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "feed-mode",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
+  },
+  "icons": { "48": "icons/48.png", "128": "icons/128.png" },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'" }
+}

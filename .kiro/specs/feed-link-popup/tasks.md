@@ -168,3 +168,7 @@
 - 相対 import は拡張子なし（structure.md の規約）で書く。tsconfig の `allowImportingTsExtensions` は拡張子付きを「許可」するだけで、強制ではない
 - テストのタイムゾーンは vitest.config.ts で Asia/Tokyo に固定済み（`TZ=UTC` で実行しても通ることを確認済み）。日時を扱うテストはこれを前提にしてよい
 - `npm run build` と `npm run dev` は 1.2 で vite.config.ts と popup ページができるまで成功しない
+- **1.2 は実機確認待ち（チェックは未）**: コード、レビュー、静的検証（build、テスト、lint、型チェック、dist の参照パス）は完了。完了条件の「Chrome にパッケージ化せずに dist を読み込むと、エラーなく popup が開いて見出しが表示され、インストール時に全サイトへのアクセスの警告が出ない」は、エージェントが実行できない。タスク 2 のスパイクで dist を Chrome に読み込むときに、あわせて確認してからチェックを付ける
+- `src/popup/main.ts` と `src/popup/popup.css` は 1.2 のプレースホルダー。Vite が空のエントリ JS / CSS をビルド後の HTML から削除するため、`main.ts` は `dataset.popupReady` を設定する 1 行、`popup.css` は `color-scheme` の 1 行にしてある。5.x で実装に置き換える（置き換えたあとも、ビルド後の HTML に `<script>` と `<link>` が残ることを確認する）
+- Vite 8 の設定: `build.rolldownOptions.input = { 'popup/popup': 'popup/popup.html' }`、`base: './'`（ないと HTML が絶対パス `/assets/...` を参照して拡張機能で読み込めない）、`modulePreload.polyfill: false`。popup ページは `dist/popup/popup.html` に出力され、manifest の `default_popup` と一致している
+
