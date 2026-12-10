@@ -106,7 +106,7 @@
   - _Requirements: 5.1, 5.3, 5.4_
 
 - [ ] 5. popup の状態管理と描画
-- [ ] 5.1 popup の起動、フィードの検出、最初のフィードの選択を実装する
+- [x] 5.1 popup の起動、フィードの検出、最初のフィードの選択を実装する
   - popup の状態の型と、ユーザー操作のコールバックの型を設計どおりに定義する
   - 起動時にアクティブタブを取得し、フィードを検出する。タブや URL がない場合と検出できない場合は「使用できない」、フィードがなければ「フィードなし」とする
   - フィードがあれば最初のフィードを選び、取得を始める時点で、選択中のフィードを含む「読み込み中」を通知する
@@ -191,4 +191,6 @@
 - **1.2 の実機確認（完了）**: ユーザーが dist/ を実機の Chrome に読み込み、アイコンが出て、popup が開いて見出し「最近の記事」が表示されることを確認した（2026-12-10）。現時点では幅の指定がないため、見出しが縦に折り返されて見えるが、5.5 のスタイルで解消する想定の挙動。全サイトへのアクセスの警告は、manifest に host_permissions を宣言していないこと（`src/manifest.test.ts` が検証）で出ない設計
 - **タスク 2（スパイク）の結果（2026-12-10）**: 3 点とも設計の想定どおりで、Controller と FetchFeed の設計変更は不要。詳細は research.md の「実機スパイクの結果」。4.1 と 5.x に進める。注意点: `permissions.contains` は activeTab の一時権限を反映しない（同一オリジンの判定に使わない）。許可ダイアログで popup は閉じ、`request` の完了通知は受け取れない（開き直したときの再開は PendingStore と `contains` で行う）
 - **4.1 の結果**: `fetchFeed(url, deps?)`（`src/net/fetch-feed.ts`）は `{ kind: 'ok', text, finalUrl } | { kind: 'timeout' } | { kind: 'http-error', status } | { kind: 'redirect-blocked' } | { kind: 'network' }` を返し、例外は投げない（失敗の種類名は設計どおり `network`）。タイムアウトの `AbortSignal.timeout(10_000)` は、取得、本文の読み込み、転送の探査の 3 か所で同じものを使う。非 2xx（3xx や status 0 を含む）は `http-error`。探査は、`TypeError` のあとに 1 回だけ。探査の途中でタイムアウトしたら `timeout`。探査のリクエストにも `cache: 'no-store'` を付けている（設計書は付けていないので、設計書の側を直す）。10 秒のタイムアウトは spy でだけ検証していて、本物のタイマーでの確認は 6.2 の実機確認に任せる。本文のサイズ上限は設計どおり設けない。`referrerPolicy` は未指定（拡張機能のページなので影響は小さい）。`src/net/` は structure.md にまだ載っていないので、実装後の `/kiro-steering` で追記する
+- **5.1 の結果と、5.2 / 5.3 / 5.4 への引き継ぎ**: `src/popup/controller.ts` に、状態の型（`PopupState` の全バリアント、`FeedContext`）、`PopupActions`、`ControllerDeps`（10 個の依存。型は実アダプタの `typeof` なのでずれない）、`startController(deps, onState): Promise<void>` がある。`parseFeed`、`selectLatest`、`formatDateTime` は設計どおり deps ではなく直接 import する。起動は、タブ取得 → 検出 → 最初のフィードを選んで `loading` を通知 → 非公開の `beginFetch()`（今は世代番号を進めるだけ。5.2 が中身を入れる。`context` を引数に戻す必要がある）。`onSelectFeed`、`onRequestPermission`、`onRetry` は 5.2 / 5.3 が実装する空のプレースホルダー
+- 設計との差分: `fetch-failed.context` を `FeedContext | null` にした（フィードを選ぶ前の想定外の例外のため）。5.4 の描画は null の context（フィード選択と再試行の対象がない）を扱うこと。5.2 は、context が null のときの `onRetry`（起動からやり直す）を決めること。design.md の該当箇所を直しておく。タブの URL が http(s) 以外のときは、検出の前に `unavailable` にする（設計より厳しい）。`console.warn` の形は `('feed-mode: unexpected error', { kind: 'unexpected', url, error })`。5.2 が `beginFetch` を埋めるとき、`startController` は起動の完了で解決させ、取得までは待たない（取得は未 await）。5.1 のテストは `fetchFeed` のモックが必要になる
 
