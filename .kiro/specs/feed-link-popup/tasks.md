@@ -43,7 +43,7 @@
   - _Boundary: ParseDate_
   - _Requirements: 4.6, 4.8_
 
-- [ ] 3.3 RSS 2.0、RSS 1.0、Atom の XML から、記事のタイトル、リンク、日付を取り出す
+- [x] 3.3 RSS 2.0、RSS 1.0、Atom の XML から、記事のタイトル、リンク、日付を取り出す
   - XML の解析エラー、またはルート要素が RSS / Atom でない場合を「解析失敗」とする
   - 形式ごとに記事の要素を取り出す（RSS 1.0 では記事が channel の兄弟であることに注意する）。名前空間付きの要素は名前空間を指定して取得する
   - 形式ごとにリンクの元になる値を選ぶ（Atom は rel が alternate か rel のない link、RSS 2.0 は link か、isPermaLink が false でない guid、RSS 1.0 は link か rdf:about）
@@ -175,4 +175,8 @@
 - テストからフィクスチャを読むときは、`import.meta.url` が jsdom 環境では `file:` URL にならないため、`process.cwd()` 起点（リポジトリのルートで実行する前提）のパスを使う
 - **3.2 の既知の制限（要件 4.8 の範囲内で「日時なし」になる）**: V8 の `Date.parse` は `hello 12` のような文字列まで日付として通すため、`parseFeedDate` は `looksLikeDate` というガードで弾いている。その副作用で、標準外の `YYYY-MM-DD HH:mm:ss`、`YYYY-MM-DD HH:mm:ss +0900`、`YYYY/MM/DD` は日時なしになる（素の V8 は読める）。日本のサイトで実際に使われていて困る場合は、`ISO_SHAPE` を `/^\d{4}(?:[-/]\d{1,2}){0,2}(?:$|[T\s])/` に広げ、テストを足す。ほかに、`MONTH_NAME` が月名で始まる任意の単語（`Marathon`）に反応する、存在しない日付（`30 Feb`）は V8 が繰り上げる、という既知の癖がある
 - 日付に時刻帯がない文字列はローカル時刻、日付だけの ISO は UTC の 0 時として解釈する（テストの時刻帯は Asia/Tokyo に固定）
+- **3.3 → 3.4 の引き継ぎ**: `src/feed/parse-feed.ts` は、中間の `extractRawFeedItems(xml, parser)` だけを公開している（公開の `parseFeed` は 3.4 で追加する）。戻り値は `{ kind: 'ok', format: 'rss2' | 'rss1' | 'atom', items: RawFeedItem[] } | { kind: 'invalid' }`。`RawFeedItem` は `{ order, title（生の textContent）, titleType（Atom の type 属性: 'text' | 'html' | 'xhtml' | null）, link（形式ごとに選んだ生の値 | null）, date（Date | null）, baseChain（xml:base の生の値。ルートから順で、選ばれた Atom の link 自身の xml:base が最後）}` で、DOM ノードは含まない
+- 3.4 がやること: `baseChain` の各値は**トリムされていない**ので 3.4 でトリムする。`link` が null の記事や http(s) 以外の記事は 3.4 で除外する（3.3 では残してある）。Atom の xhtml 型のタイトルは、`title` に子要素のテキストが入っている
+- 3.3 の判断: Atom の `updated` が存在しても解釈できない場合は `published` にフォールバックする（要件 4.6）。RSS 2.0 の `channel` や `item` が名前空間付きの場合は、`invalid` ではなく記事ゼロ件の `ok` になる（ごくまれなので許容）
+- テスト設計の教訓: 「直下の子要素だけを見る」ルールは、入れ子の要素を本物より**前**に置いたテストでないと、子孫検索への退行を検出できない（1 回目のレビューで指摘された）。同じ種類のルールのテストでは、入れ子の要素を前に置く
 

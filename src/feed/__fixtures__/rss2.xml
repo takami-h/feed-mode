@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Channel Title</title>
+    <link>https://example.com/</link>
+    <description>Sample RSS 2.0 feed</description>
+    <item>
+      <title><![CDATA[First & <b>post</b>]]></title>
+      <link>https://example.com/posts/1</link>
+      <pubDate>Wed, 10 Dec 2026 09:00:00 +0900</pubDate>
+      <dc:date>2026-01-01T00:00:00Z</dc:date>
+      <source url="https://other.example/feed"><title>Nested Source</title><pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate></source>
+    </item>
+    <item>
+      <title>Guid only</title>
+      <guid isPermaLink="false">urn:uuid:1234</guid>
+      <pubDate>Tue, 09 Dec 2026 09:00:00 +0900</pubDate>
+    </item>
+    <item>
+      <title>Permalink guid</title>
+      <guid>https://example.com/posts/3</guid>
+      <dc:date>2026-12-08T09:00:00+09:00</dc:date>
+    </item>
+    <item>
+      <title>No date</title>
+      <link>  https://example.com/posts/4  </link>
+    </item>
+  </channel>
+  <item>
+    <title>Outside channel</title>
+    <link>https://example.com/outside</link>
+  </item>
+</rss>
