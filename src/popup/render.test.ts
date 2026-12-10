@@ -78,6 +78,7 @@ describe('文言の定数', () => {
     expect(MESSAGES.allowAgain).toBe('もう一度許可');
     expect(MESSAGES.retry).toBe('再試行');
     expect(MESSAGES.showMore).toBe('もっと見る');
+    expect(MESSAGES.itemsAdded(10, 20, 25)).toBe('10 件の記事を追加しました（20 / 25 件を表示中）');
   });
 });
 
@@ -489,6 +490,87 @@ describe('もっと見る', () => {
       background: true,
     });
     expect(actions.onShowMore).not.toHaveBeenCalled();
+  });
+});
+
+describe('追加後のフォーカスと読み上げ', () => {
+  function manyItems(n: number): FeedItem[] {
+    return Array.from({ length: n }, (_, i) =>
+      item(`記事${String(i + 1)}`, `https://example.com/${String(i + 1)}`, null, i),
+    );
+  }
+  function outsideButton(): HTMLButtonElement {
+    const outside = document.createElement('button');
+    outside.type = 'button';
+    document.body.append(outside);
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+    return outside;
+  }
+
+  it('added > 0 のとき、追加された最初の記事（11 件目）のリンクにフォーカスを移す', () => {
+    render(root, readyState(single, manyItems(10), { total: 25 }), actions);
+    render(root, readyState(single, manyItems(20), { total: 25, added: 10 }), actions);
+    const eleventh = root.querySelectorAll('li')[10]?.querySelector('a');
+    expect(eleventh?.textContent).toBe('記事11');
+    expect(document.activeElement).toBe(eleventh);
+  });
+
+  it('最後の追加（5 件）でも、追加された最初の記事（21 件目）にフォーカスを移す', () => {
+    render(root, readyState(single, manyItems(25), { total: 25, added: 5 }), actions);
+    const first = root.querySelectorAll('li')[20]?.querySelector('a');
+    expect(first?.textContent).toBe('記事21');
+    expect(document.activeElement).toBe(first);
+  });
+
+  it('added > 0 のとき、同じ status 領域に visually-hidden の p 1 つで追加件数を入れる', () => {
+    render(root, readyState(single, manyItems(10), { total: 25 }), actions);
+    const before = status();
+    expect(before.childNodes).toHaveLength(0);
+    render(root, readyState(single, manyItems(20), { total: 25, added: 10 }), actions);
+    const region = status();
+    expect(region).toBe(before);
+    expect(region.children).toHaveLength(1);
+    expect(region.childNodes).toHaveLength(1);
+    const p = region.firstElementChild;
+    expect(p?.tagName).toBe('P');
+    expect(p?.classList.contains('visually-hidden')).toBe(true);
+    expect(p?.textContent).toBe('10 件の記事を追加しました（20 / 25 件を表示中）');
+  });
+
+  it('続く added 0 の描画では status 領域が空に戻り、フォーカスは動かさない', () => {
+    render(root, readyState(single, manyItems(20), { total: 25, added: 10 }), actions);
+    const region = status();
+    const outside = outsideButton();
+    render(root, readyState(single, manyItems(10), { total: 25 }), actions);
+    expect(status()).toBe(region);
+    expect(region.childNodes).toHaveLength(0);
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('added 0 の最初の描画ではフォーカスを動かさない', () => {
+    const outside = outsideButton();
+    render(root, readyState(single, manyItems(10), { total: 25 }), actions);
+    expect(document.activeElement).toBe(outside);
+    expect(status().childNodes).toHaveLength(0);
+  });
+
+  it('追加された最初の記事にリンクがない（http(s) 以外）ときは、li に tabindex="-1" を付けてフォーカスする', () => {
+    const items = [
+      ...manyItems(10),
+      item('危険', 'javascript:alert(1)', null, 10),
+      ...manyItems(15).slice(11),
+    ];
+    render(root, readyState(single, items, { total: 25, added: 5 }), actions);
+    const li = root.querySelectorAll('li')[10] as HTMLLIElement;
+    expect(li.querySelector('a')).toBeNull();
+    expect(li.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(li);
+  });
+
+  it('リンクのある記事の li には tabindex を付けない', () => {
+    render(root, readyState(single, manyItems(20), { total: 25, added: 10 }), actions);
+    expect(root.querySelectorAll('li[tabindex]')).toHaveLength(0);
   });
 });
 

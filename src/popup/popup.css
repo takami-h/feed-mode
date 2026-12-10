@@ -124,10 +124,21 @@ time {
   color: var(--fm-text);
 }
 
-/* 中身が空の status 領域は枠を出さない（display: none にすると支援技術から外れるため、表示は消さない） */
-[role='status']:empty {
+/* 中身が空、または読み上げ専用の文だけの status 領域は枠を出さない（display: none にすると支援技術から外れるため、表示は消さない） */
+[role='status']:empty,
+[role='status']:has(> .visually-hidden:only-child) {
   padding: 0;
   border: 0;
+}
+
+/* 画面には出さず、支援技術には読ませる文（display: none は使わない） */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 button {

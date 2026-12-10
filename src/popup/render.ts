@@ -25,6 +25,8 @@ export const MESSAGES = {
   allowAgain: 'もう一度許可',
   retry: '再試行',
   showMore: 'もっと見る',
+  itemsAdded: (added: number, shown: number, total: number): string =>
+    `${String(added)} 件の記事を追加しました（${String(shown)} / ${String(total)} 件を表示中）`,
 } as const;
 
 const FEED_SELECT_ID = 'feed-select';
@@ -117,6 +119,8 @@ function createFeedSelector(
 interface Body {
   readonly status: HTMLElement[];
   readonly after: HTMLElement[];
+  /** 描画の最後にフォーカスを移す要素（追加された最初の記事）。なければフォーカスを動かさない */
+  readonly focus?: HTMLElement;
 }
 
 /** status 領域の中身。メッセージと、必要に応じてボタンやリンクを置く */
@@ -151,6 +155,26 @@ function createItem(doc: Document, item: FeedItem, actions: PopupActions): HTMLL
     li.append(' ', time);
   }
   return li;
+}
+
+/**
+ * 追加された最初の記事のフォーカス先。リンクがあればリンク、なければ（防御）li 自体をフォーカスできるようにして返す
+ */
+function focusTargetOf(li: HTMLLIElement): HTMLElement {
+  const link = li.querySelector('a');
+  if (link !== null) {
+    return link;
+  }
+  li.tabIndex = -1;
+  return li;
+}
+
+/** 追加の読み上げ文。見た目には出さず、status 領域で読み上げさせる */
+function announcement(doc: Document, added: number, shown: number, total: number): HTMLElement {
+  const text = doc.createElement('p');
+  text.className = 'visually-hidden';
+  text.textContent = MESSAGES.itemsAdded(added, shown, total);
+  return text;
 }
 
 function contextOf(state: PopupState): FeedContext | null {
@@ -208,17 +232,23 @@ function createBody(doc: Document, state: PopupState, actions: PopupActions): Bo
     }
     case 'ready': {
       const list = doc.createElement('ol');
-      for (const item of state.items) {
-        list.append(createItem(doc, item, actions));
-      }
+      const lis = state.items.map((item) => createItem(doc, item, actions));
+      list.append(...lis);
+      // 追加があったときだけ、追加された最初の記事へフォーカスを移し、追加件数を読み上げる（件数の計算は controller が持つ）
+      const firstAdded = state.added > 0 ? lis[state.items.length - state.added] : undefined;
+      const status =
+        firstAdded === undefined
+          ? []
+          : [announcement(doc, state.added, state.items.length, state.total)];
+      const focus = firstAdded === undefined ? undefined : focusTargetOf(firstAdded);
       // 未表示の記事があるときだけ、一覧の後ろに「もっと見る」を置く（件数の計算は controller が持つ）
       if (state.items.length < state.total) {
         const more = createButton(doc, MESSAGES.showMore, () => {
           actions.onShowMore();
         });
-        return { status: [], after: [list, more] };
+        return { status, after: [list, more], focus };
       }
-      return { status: [], after: [list] };
+      return { status, after: [list], focus };
     }
   }
 }
@@ -250,4 +280,6 @@ export function render(root: HTMLElement, state: PopupState, actions: PopupActio
     region.before(selector);
   }
   region.after(...body.after);
+  // ノードを付け終えてから移す（root が文書に付いていないとフォーカスできないため）
+  body.focus?.focus();
 }

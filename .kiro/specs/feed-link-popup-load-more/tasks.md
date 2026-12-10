@@ -25,7 +25,7 @@
   - 完了条件: 表示件数 < 全件数でボタンが一覧の直後に出て、クリックで操作が呼ばれ、表示件数 = 全件数ではボタンが出ないテストが通る。追加された記事のクリックで記事を開く操作が呼ばれるテストが通る
   - _Requirements: 1.2, 1.3, 1.5, 1.6, 1.8, 3.1_
 
-- [ ] 2.2 追加後に、追加された最初の記事へフォーカスを移し、追加件数を読み上げる
+- [x] 2.2 追加後に、追加された最初の記事へフォーカスを移し、追加件数を読み上げる
   - 追加件数が 1 以上のとき、描画の最後に、追加された最初の記事のリンクへフォーカスを移す。リンクがない場合の防御として、その項目をプログラムからフォーカスできるようにしてフォーカスする
   - 追加件数が 1 以上のとき、既存の status 領域の中身を「{追加件数} 件の記事を追加しました（{表示件数} / {全件数} 件を表示中）」の 1 文にし、画面には表示せず読み上げだけされるようにする。追加件数が 0 のときは既存どおり空にする
   - 画面に出さず支援技術には残す visually hidden のスタイルと、その文だけを持つ status 領域の枠を消すスタイルを追加する
@@ -50,3 +50,4 @@
 - 1.1: controller は `listing`（context、並べ替え済みの全件、表示件数）を持ち、`emitListing(added)` で ready を通知する。1.2 の `onShowMore` は `listing.shown` を増やしてから `emitListing(増えた件数)` を呼ぶ。render.test.ts の ready は `readyState(context, items)`（total = items.length、added 0）で組み立てる
 - 1.2: `PopupActions.onShowMore()` は同期で、`listing` がないか未表示がなければ何もしない。render.test.ts の `makeActions` には `onShowMore: vi.fn()` がある
 - 2.1: ready の描画は `after: [list, more]`。ボタンは `items.length < total` のときだけ。render.test.ts の `readyState(context, items, { total?, added? })` で件数を上書きできる
+- 2.2: render は `added > 0` のとき最後に追加分の先頭へ `focus()` し、status 領域に `p.visually-hidden`（`MESSAGES.itemsAdded`）を入れる。jsdom でフォーカスを検査するには root を document に接続しておく
