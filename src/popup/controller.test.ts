@@ -237,6 +237,37 @@ describe('fetch pipeline: success', () => {
     expect(last.items.map((i: FeedItem) => i.url)).toEqual(['https://example.com/rel']);
   });
 
+  it('25 items -> first ready shows the 10 newest, total 25, added 0', async () => {
+    const { states } = await run(fetchDeps(ok(rssXml(25))));
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+    const ready = states[1];
+    if (ready?.kind !== 'ready') {
+      throw new Error('not ready');
+    }
+    expect(ready.items.map((i: FeedItem) => i.title)).toEqual(
+      Array.from({ length: 10 }, (_v, i) => `T${String(25 - i)}`),
+    );
+    expect(ready.total).toBe(25);
+    expect(ready.added).toBe(0);
+  });
+
+  it.each([10, 9])(
+    '%i items -> ready shows all of them, total = items.length, added 0',
+    async (count) => {
+      const { states } = await run(fetchDeps(ok(rssXml(count))));
+      await flush();
+      const ready = states[1];
+      if (ready?.kind !== 'ready') {
+        throw new Error('not ready');
+      }
+      expect(ready.items).toHaveLength(count);
+      expect(ready.total).toBe(count);
+      expect(ready.items.length).toBe(ready.total);
+      expect(ready.added).toBe(0);
+    },
+  );
+
   it('valid feed with zero items -> empty', async () => {
     const { states } = await run(fetchDeps(ok(rssXml(0))));
     await flush();

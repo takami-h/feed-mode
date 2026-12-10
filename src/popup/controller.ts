@@ -8,7 +8,7 @@ import type {
 } from '../chrome/pending-store';
 import type { getActiveTab, openInNewTab, OpenTabOptions } from '../chrome/tabs';
 import { parseFeed } from '../feed/parse-feed';
-import { selectLatest } from '../feed/select-latest';
+import { MAX_ITEMS, selectLatest } from '../feed/select-latest';
 import type { FeedItem, FeedLink } from '../feed/types';
 import type { fetchFeed } from '../net/fetch-feed';
 
@@ -34,7 +34,16 @@ export type PopupState =
   | { readonly kind: 'redirect-blocked'; readonly context: FeedContext }
   | { readonly kind: 'parse-failed'; readonly context: FeedContext }
   | { readonly kind: 'empty'; readonly context: FeedContext }
-  | { readonly kind: 'ready'; readonly context: FeedContext; readonly items: readonly FeedItem[] };
+  | {
+      readonly kind: 'ready';
+      readonly context: FeedContext;
+      /** 表示する記事（並べ替え済みの全件の先頭から）。1 件以上 */
+      readonly items: readonly FeedItem[];
+      /** 有効な記事の全件数。items.length <= total */
+      readonly total: number;
+      /** 直前の onShowMore で末尾に追加した件数。取得直後の表示では 0 */
+      readonly added: number;
+    };
 
 export interface PopupActions {
   onSelectFeed(url: string): void;
@@ -81,9 +90,29 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
   let hasPending = false;
   // pending への操作は、この順序でつなぐ（保存の完了前に削除が追い越さないように）
   let pendingOps: Promise<void> = Promise.resolve();
+  // 表示中の記事一覧（並べ替え済みの全件と表示件数）。取得の開始時に破棄する。保存はしない
+  let listing: {
+    readonly context: FeedContext;
+    readonly all: readonly FeedItem[];
+    readonly shown: number;
+  } | null = null;
 
   const emit = (state: PopupState): void => {
     onState(state, actions);
+  };
+
+  // 保持している一覧の先頭 shown 件を ready として通知する。added は直前に末尾へ追加した件数
+  const emitListing = (added: number): void => {
+    if (listing === null) {
+      return;
+    }
+    emit({
+      kind: 'ready',
+      context: listing.context,
+      items: listing.all.slice(0, listing.shown),
+      total: listing.all.length,
+      added,
+    });
   };
 
   const failed = (
@@ -158,8 +187,13 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
             emit({ kind: 'parse-failed', context });
             return;
           }
-          const items = selectLatest(parsed.items);
-          emit(items.length === 0 ? { kind: 'empty', context } : { kind: 'ready', context, items });
+          const all = selectLatest(parsed.items, Infinity);
+          if (all.length === 0) {
+            emit({ kind: 'empty', context });
+            return;
+          }
+          listing = { context, all, shown: Math.min(MAX_ITEMS, all.length) };
+          emitListing(0);
           return;
         }
         case 'timeout':
@@ -209,6 +243,7 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
   const beginFetch = (context: FeedContext): void => {
     generation += 1;
     awaiting = null;
+    listing = null;
     // 取得を始めた時点で、許可要求中の状態は役目を終える（未許可で許可待ちに戻る場合も同じ）
     clearPendingState();
     void runFetch(context, generation);

@@ -22,6 +22,11 @@ function item(title: string, url: string, date: Date | null, order = 0): FeedIte
   return { title, url, date, order };
 }
 
+// 取得直後の ready（全件を表示中、追加なし）
+function readyState(context: FeedContext, items: readonly FeedItem[]): PopupState {
+  return { kind: 'ready', context, items, total: items.length, added: 0 };
+}
+
 let root: HTMLElement;
 let actions: PopupActions;
 
@@ -224,7 +229,7 @@ describe('状態ごとの描画', () => {
       render(root, state, actions);
       expect(statuses()).toHaveLength(1);
     }
-    render(root, { kind: 'ready', context: multi, items: [] }, actions);
+    render(root, readyState(multi, []), actions);
     expect(statuses()).toHaveLength(1);
     expect(status().childNodes).toHaveLength(0);
   });
@@ -238,7 +243,7 @@ describe('フィードの選択肢', () => {
   });
 
   it('2 つ以上のときは label 付きの select。ラベルはタイトル、なければ URL（空文字も URL）', () => {
-    render(root, { kind: 'ready', context: multi, items: [] }, actions);
+    render(root, readyState(multi, []), actions);
     const select = mustQuery<HTMLSelectElement>('select');
     const label = mustQuery<HTMLLabelElement>('label');
     expect(label.htmlFor).toBe(select.id);
@@ -250,13 +255,9 @@ describe('フィードの選択肢', () => {
   });
 
   it('選択中のフィードが選ばれている', () => {
-    render(root, { kind: 'ready', context: multi, items: [] }, actions);
+    render(root, readyState(multi, []), actions);
     expect(mustQuery<HTMLSelectElement>('select').value).toBe(feedB.url);
-    render(
-      root,
-      { kind: 'ready', context: { feeds: multi.feeds, selected: feedA }, items: [] },
-      actions,
-    );
+    render(root, readyState({ feeds: multi.feeds, selected: feedA }, []), actions);
     expect(mustQuery<HTMLSelectElement>('select').value).toBe(feedA.url);
   });
 
@@ -286,7 +287,7 @@ describe('記事一覧', () => {
   const undated = item('記事2', 'https://example.com/2', null, 1);
 
   it('番号付きリストに、リンクと日時を描画する', () => {
-    render(root, { kind: 'ready', context: single, items: [dated, undated] }, actions);
+    render(root, readyState(single, [dated, undated]), actions);
     const list = mustQuery<HTMLOListElement>('ol');
     const lis = Array.from(list.querySelectorAll('li'));
     expect(lis).toHaveLength(2);
@@ -300,22 +301,14 @@ describe('記事一覧', () => {
   });
 
   it('日時のない記事には time 要素を出さない', () => {
-    render(root, { kind: 'ready', context: single, items: [undated] }, actions);
+    render(root, readyState(single, [undated]), actions);
     const li = mustQuery<HTMLLIElement>('li');
     expect(li.querySelector('time')).toBeNull();
     expect(li.textContent).toBe('記事2');
   });
 
   it('Invalid Date の記事にも time 要素を出さない', () => {
-    render(
-      root,
-      {
-        kind: 'ready',
-        context: single,
-        items: [item('X', 'https://example.com/x', new Date(NaN))],
-      },
-      actions,
-    );
+    render(root, readyState(single, [item('X', 'https://example.com/x', new Date(NaN))]), actions);
     expect(root.querySelector('time')).toBeNull();
     expect(mustQuery('li').textContent).toBe('X');
   });
@@ -329,7 +322,7 @@ describe('記事一覧', () => {
     const items = titles.map((t, i) =>
       item(t, `https://example.com/${String(i)}?a=1&b="2"`, null, i),
     );
-    render(root, { kind: 'ready', context: single, items }, actions);
+    render(root, readyState(single, items), actions);
     expect(root.querySelector('img, script, b')).toBeNull();
     const links = Array.from(root.querySelectorAll('a'));
     expect(links.map((a) => a.textContent)).toEqual(titles);
@@ -363,7 +356,7 @@ describe('記事一覧', () => {
       item('bad', 'not a url', null, 2),
       item('ok', 'http://example.com/ok', null, 3),
     ];
-    render(root, { kind: 'ready', context: single, items }, actions);
+    render(root, readyState(single, items), actions);
     const lis = Array.from(root.querySelectorAll('li'));
     expect(lis.map((li) => li.textContent)).toEqual(['js', 'data', 'bad', 'ok']);
     expect(Array.from(root.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
@@ -382,7 +375,7 @@ describe('記事一覧', () => {
 describe('リンクのクリック', () => {
   const url = 'https://example.com/1';
   function setup(): HTMLAnchorElement {
-    render(root, { kind: 'ready', context: single, items: [item('記事', url, null)] }, actions);
+    render(root, readyState(single, [item('記事', url, null)]), actions);
     return mustQuery<HTMLAnchorElement>('a');
   }
   function fire(link: Element, type: string, init: MouseEventInit): MouseEvent {
@@ -442,11 +435,7 @@ describe('リンクのクリック', () => {
 
 describe('再描画', () => {
   it('前の内容を置き換え、古いノードを残さない', () => {
-    render(
-      root,
-      { kind: 'ready', context: multi, items: [item('A', 'https://example.com/a', null)] },
-      actions,
-    );
+    render(root, readyState(multi, [item('A', 'https://example.com/a', null)]), actions);
     render(root, { kind: 'no-feeds' }, actions);
     expect(root.querySelector('ol')).toBeNull();
     expect(root.querySelector('select')).toBeNull();
@@ -468,11 +457,10 @@ describe('再描画', () => {
   });
 
   it('記事一覧を 2 回描画しても li は重複しない', () => {
-    const state: PopupState = {
-      kind: 'ready',
-      context: single,
-      items: [item('A', 'https://example.com/a', null), item('B', 'https://example.com/b', null)],
-    };
+    const state: PopupState = readyState(single, [
+      item('A', 'https://example.com/a', null),
+      item('B', 'https://example.com/b', null),
+    ]);
     render(root, state, actions);
     render(root, state, actions);
     expect(root.querySelectorAll('li')).toHaveLength(2);
@@ -504,7 +492,7 @@ describe('永続的な status 領域', () => {
     { kind: 'loading', context: multi },
     { kind: 'fetch-failed', context: multi, reason: 'timeout' },
     { kind: 'loading', context: multi },
-    { kind: 'ready', context: multi, items: [item('A', 'https://example.com/a', null)] },
+    readyState(multi, [item('A', 'https://example.com/a', null)]),
     { kind: 'no-feeds' },
   ];
 
@@ -536,11 +524,7 @@ describe('永続的な status 領域', () => {
   });
 
   it('ready: 空の status の後ろに ol が続く', () => {
-    render(
-      root,
-      { kind: 'ready', context: single, items: [item('A', 'https://example.com/a', null)] },
-      actions,
-    );
+    render(root, readyState(single, [item('A', 'https://example.com/a', null)]), actions);
     expect(status().childNodes).toHaveLength(0);
     expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'OL']);
     expect(root.children[0]).toBe(status());
@@ -551,7 +535,7 @@ describe('永続的な status 領域', () => {
     expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'DIV', 'PROGRESS']);
     expect(root.children[1]).toBe(status());
     expect(root.children[0]?.querySelector('select')).not.toBeNull();
-    render(root, { kind: 'ready', context: multi, items: [] }, actions);
+    render(root, readyState(multi, []), actions);
     expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'DIV', 'OL']);
     expect(root.children[1]).toBe(status());
     render(root, { kind: 'loading', context: single }, actions);
@@ -562,7 +546,7 @@ describe('永続的な status 領域', () => {
   it('message 状態から ready へ変えると、古い文言やボタンが残らない', () => {
     render(root, { kind: 'fetch-failed', context: single, reason: 'timeout' }, actions);
     expect(buttons()).toHaveLength(1);
-    render(root, { kind: 'ready', context: single, items: [] }, actions);
+    render(root, readyState(single, []), actions);
     expect(status().childNodes).toHaveLength(0);
     expect(status().textContent).toBe('');
     expect(buttons()).toHaveLength(0);
