@@ -1,4 +1,5 @@
 import { parseFeedDate } from './parse-date';
+import type { FeedItem, ParseFeedResult } from './types';
 
 const ATOM_NS = 'http://www.w3.org/2005/Atom';
 const RSS1_NS = 'http://purl.org/rss/1.0/';
@@ -185,4 +186,61 @@ export function extractRawFeedItems(xml: string, parser: DOMParser): RawFeedItem
     };
   });
   return { kind: 'ok', format: spec.format, items };
+}
+
+function resolveItemUrl(raw: RawFeedItem, feedUrl: string): URL | null {
+  if (raw.link === null || raw.link === '') return null;
+  let base: URL | null = URL.canParse(feedUrl) ? new URL(feedUrl) : null;
+  for (const value of raw.baseChain) {
+    const trimmed = value.trim();
+    if (trimmed === '') continue;
+    // A value that cannot be resolved is ignored and the previous base is kept.
+    if (URL.canParse(trimmed, base?.href)) base = new URL(trimmed, base?.href);
+  }
+  if (!URL.canParse(raw.link, base?.href)) return null;
+  const url = new URL(raw.link, base?.href);
+  return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
+}
+
+/** Runs of Unicode whitespace (`\s`, which includes NBSP U+00A0) become one space. */
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Text of an HTML fragment. `DOMParser` documents are inert (no script runs and
+ * no resource loads); script/style contents are dropped so code is not shown as
+ * a title.
+ */
+function htmlToText(html: string, parser: DOMParser): string {
+  const body = parser.parseFromString(html, 'text/html').body;
+  for (const element of Array.from(body.querySelectorAll('script, style'))) element.remove();
+  return body.textContent ?? '';
+}
+
+/**
+ * Parses a feed into normalized items: relative links are resolved (xml:base
+ * chain, else the feed URL), items whose URL is not an absolute http(s) URL are
+ * dropped, and titles are whitespace-normalized (empty -> the URL).
+ *
+ * Items keep document order, and each keeps its original `order` from the raw
+ * extraction, so excluded items leave gaps; only the relative order matters.
+ * Sorting and limiting are left to the caller.
+ */
+export function parseFeed(xml: string, feedUrl: string, parser: DOMParser): ParseFeedResult {
+  const raw = extractRawFeedItems(xml, parser);
+  if (raw.kind === 'invalid') return { kind: 'invalid' };
+  const items: FeedItem[] = [];
+  for (const item of raw.items) {
+    const url = resolveItemUrl(item, feedUrl);
+    if (url === null) continue;
+    const text = item.titleType === 'html' ? htmlToText(item.title, parser) : item.title;
+    items.push({
+      title: normalizeWhitespace(text) || url.href,
+      url: url.href,
+      date: item.date,
+      order: item.order,
+    });
+  }
+  return { kind: 'ok', items };
 }

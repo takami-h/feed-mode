@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { extractRawFeedItems } from './parse-feed';
+import { extractRawFeedItems, parseFeed } from './parse-feed';
 import type { RawFeedItem } from './parse-feed';
+import type { FeedItem } from './types';
 
 function fixture(name: string): string {
   return readFileSync(join(process.cwd(), 'src/feed/__fixtures__', name), 'utf-8');
@@ -309,5 +310,383 @@ describe('extractRawFeedItems: direct children only', () => {
     expect(items[1]?.title).toBe('');
     expect(items[1]?.link).toBeNull();
     expect(items[1]?.date).toBeNull();
+  });
+});
+
+const FEED_URL = 'https://feed.example/blog/feed.xml';
+
+function parse(xml: string, feedUrl = FEED_URL) {
+  return parseFeed(xml, feedUrl, new DOMParser());
+}
+
+function parsedItems(xml: string, feedUrl = FEED_URL): readonly FeedItem[] {
+  const result = parse(xml, feedUrl);
+  if (result.kind !== 'ok') throw new Error('expected ok');
+  return result.items;
+}
+
+/** URLs of the kept items of an RSS 2.0 feed whose items only have a link. */
+function rssUrls(links: readonly string[], opts: { feedUrl?: string; ns?: string } = {}) {
+  const body = links.map((l) => `<item><title>t</title><link>${l}</link></item>`).join('');
+  return parsedItems(RSS2(body, opts.ns), opts.feedUrl ?? FEED_URL).map((i) => i.url);
+}
+
+const ATOM = (entries: string, attrs = '') => `<feed ${ATOM_NS} ${attrs}>${entries}</feed>`;
+const ENTRY = (inner: string, attrs = '') => `<entry ${attrs}><title>t</title>${inner}</entry>`;
+
+function atomUrls(xml: string, feedUrl = FEED_URL): string[] {
+  return parsedItems(xml, feedUrl).map((i) => i.url);
+}
+
+function assertPostconditions(items: readonly FeedItem[]) {
+  for (const item of items) {
+    const url = new URL(item.url);
+    expect(['http:', 'https:']).toContain(url.protocol);
+    expect(item.url).toBe(url.href);
+    expect(item.title).not.toBe('');
+    expect(item.date === null || item.date instanceof Date).toBe(true);
+  }
+}
+
+describe('parseFeed: fixtures', () => {
+  it('normalizes the RSS 2.0 fixture, dropping items without an http(s) link', () => {
+    const items = parsedItems(fixture('rss2.xml'));
+    expect(items.map((i) => [i.order, i.title, i.url])).toEqual([
+      [0, 'First & <b>post</b>', 'https://example.com/posts/1'],
+      [2, 'Permalink guid', 'https://example.com/posts/3'],
+      [3, 'No date', 'https://example.com/posts/4'],
+    ]);
+    expect(iso(items[0]?.date ?? null)).toBe('2026-12-10T00:00:00.000Z');
+    expect(items[2]?.date).toBeNull();
+    assertPostconditions(items);
+  });
+
+  it('normalizes the RSS 1.0 fixture', () => {
+    const items = parsedItems(fixture('rss1.xml'));
+    expect(items.map((i) => [i.order, i.title, i.url])).toEqual([
+      [0, 'Item A', 'https://example.com/a'],
+      [1, 'Item B', 'https://example.com/b'],
+    ]);
+    assertPostconditions(items);
+  });
+
+  it('normalizes the Atom fixture: xml:base, link xml:base, html title', () => {
+    const items = parsedItems(fixture('atom.xml'));
+    expect(items.map((i) => [i.order, i.title, i.url])).toEqual([
+      [0, 'Both dates', 'https://example.com/entries/1'],
+      [1, 'Bold title', 'https://example.com/entries/2'],
+      [3, 'Base on link', 'https://other.example/dir/3'],
+    ]);
+    assertPostconditions(items);
+  });
+
+  it('returns invalid exactly when the raw extraction does', () => {
+    expect(parse('<rss><channel>')).toEqual({ kind: 'invalid' });
+    expect(parse('<html><body/></html>')).toEqual({ kind: 'invalid' });
+    expect(parse(RSS2(''))).toEqual({ kind: 'ok', items: [] });
+  });
+
+  it('keeps document order and does not sort or truncate', () => {
+    const body = ['c', 'a', 'b']
+      .map((n) => `<item><title>${n}</title><link>/${n}</link></item>`)
+      .join('');
+    const items = parsedItems(RSS2(body));
+    expect(items.map((i) => [i.order, i.title])).toEqual([
+      [0, 'c'],
+      [1, 'a'],
+      [2, 'b'],
+    ]);
+  });
+
+  it('keeps the original order values when items are excluded', () => {
+    const body = ['/a', 'javascript:x', '/c']
+      .map((l) => `<item><title>t</title><link>${l}</link></item>`)
+      .join('');
+    expect(parsedItems(RSS2(body)).map((i) => [i.order, i.url])).toEqual([
+      [0, 'https://feed.example/a'],
+      [2, 'https://feed.example/c'],
+    ]);
+  });
+});
+
+describe('parseFeed: resolving against the feed URL', () => {
+  it('resolves relative forms and keeps absolute links', () => {
+    expect(
+      rssUrls([
+        '/path',
+        'path',
+        '../x',
+        '?q=1',
+        '//cdn.example/p',
+        '#frag',
+        'http://abs.example/a',
+        'https://Abs.Example',
+      ]),
+    ).toEqual([
+      'https://feed.example/path',
+      'https://feed.example/blog/path',
+      'https://feed.example/x',
+      'https://feed.example/blog/feed.xml?q=1',
+      'https://cdn.example/p',
+      'https://feed.example/blog/feed.xml#frag',
+      'http://abs.example/a',
+      'https://abs.example/',
+    ]);
+  });
+
+  it('gives a protocol-relative link the scheme of the feed URL', () => {
+    expect(rssUrls(['//cdn.example/p'], { feedUrl: 'http://feed.example/f' })).toEqual([
+      'http://cdn.example/p',
+    ]);
+  });
+
+  it('trims whitespace around the link', () => {
+    expect(rssUrls(['  \n /p \t '])).toEqual(['https://feed.example/p']);
+  });
+
+  it('excludes relative links when the feed URL is unusable but keeps absolute ones', () => {
+    expect(rssUrls(['/p', 'https://ok.example/a'], { feedUrl: 'not a url' })).toEqual([
+      'https://ok.example/a',
+    ]);
+    expect(rssUrls(['/p', 'https://ok.example/a'], { feedUrl: '' })).toEqual([
+      'https://ok.example/a',
+    ]);
+  });
+
+  it('excludes relative links when the feed URL is not http(s)', () => {
+    expect(rssUrls(['/p', 'https://ok.example/a'], { feedUrl: 'ftp://feed.example/f' })).toEqual([
+      'https://ok.example/a',
+    ]);
+  });
+
+  it('does not throw on a hostile feed URL', () => {
+    expect(() => parse(RSS2('<item><link>/p</link></item>'), 'http://[')).not.toThrow();
+  });
+});
+
+describe('parseFeed: xml:base', () => {
+  it('resolves against xml:base on the root (Atom feed)', () => {
+    expect(atomUrls(ATOM(ENTRY('<link href="p"/>'), 'xml:base="https://root.example/d/"'))).toEqual(
+      ['https://root.example/d/p'],
+    );
+  });
+
+  it('resolves against xml:base on the RSS root element', () => {
+    const xml = `<rss version="2.0" xml:base="https://root.example/d/"><channel><item><title>t</title><link>p</link></item></channel></rss>`;
+    expect(parsedItems(xml).map((i) => i.url)).toEqual(['https://root.example/d/p']);
+  });
+
+  it('resolves against xml:base on the channel', () => {
+    const xml = `<rss version="2.0"><channel xml:base="https://chan.example/c/"><item><title>t</title><link>p</link></item></channel></rss>`;
+    expect(parsedItems(xml).map((i) => i.url)).toEqual(['https://chan.example/c/p']);
+  });
+
+  it('resolves against xml:base on the entry', () => {
+    expect(atomUrls(ATOM(ENTRY('<link href="p"/>', 'xml:base="https://e.example/x/"')))).toEqual([
+      'https://e.example/x/p',
+    ]);
+  });
+
+  it('resolves against xml:base on the Atom link itself', () => {
+    expect(atomUrls(ATOM(ENTRY('<link href="p" xml:base="https://l.example/y/"/>')))).toEqual([
+      'https://l.example/y/p',
+    ]);
+  });
+
+  it('chains relative xml:base values from the root down, in order', () => {
+    const xml = ATOM(ENTRY('<link href="p" xml:base="d/"/>', 'xml:base="c/"'), 'xml:base="b/"');
+    expect(atomUrls(xml)).toEqual(['https://feed.example/blog/b/c/d/p']);
+  });
+
+  it('lets an absolute xml:base override the ones above it', () => {
+    const xml = ATOM(
+      ENTRY('<link href="p"/>', 'xml:base="https://mid.example/m/"'),
+      'xml:base="https://top.example/t/"',
+    );
+    expect(atomUrls(xml)).toEqual(['https://mid.example/m/p']);
+  });
+
+  it('applies a relative xml:base on a descendant to the absolute one above it', () => {
+    const xml = ATOM(
+      ENTRY('<link href="p"/>', 'xml:base="sub/"'),
+      'xml:base="https://top.example/t/"',
+    );
+    expect(atomUrls(xml)).toEqual(['https://top.example/t/sub/p']);
+  });
+
+  it('ignores empty or whitespace-only xml:base values', () => {
+    const xml = ATOM(ENTRY('<link href="p"/>', 'xml:base="   "'), 'xml:base=""');
+    expect(atomUrls(xml)).toEqual(['https://feed.example/blog/p']);
+  });
+
+  it('trims xml:base values', () => {
+    const xml = ATOM(ENTRY('<link href="p"/>'), 'xml:base="  https://t.example/d/  "');
+    expect(atomUrls(xml)).toEqual(['https://t.example/d/p']);
+  });
+
+  it('ignores an unresolvable xml:base and keeps the previous base', () => {
+    const xml = ATOM(
+      ENTRY('<link href="p"/>', 'xml:base="http://["'),
+      'xml:base="https://t.example/d/"',
+    );
+    expect(atomUrls(xml)).toEqual(['https://t.example/d/p']);
+  });
+
+  it('excludes the item when xml:base itself is not http(s)', () => {
+    expect(atomUrls(ATOM(ENTRY('<link href="p"/>'), 'xml:base="ftp://x.example/"'))).toEqual([]);
+    expect(atomUrls(ATOM(ENTRY('<link href="p"/>'), 'xml:base="javascript:void(0)//"'))).toEqual(
+      [],
+    );
+  });
+
+  it('still lets an absolute http(s) link win over a non-http xml:base', () => {
+    const xml = ATOM(ENTRY('<link href="https://a.example/p"/>'), 'xml:base="ftp://x.example/"');
+    expect(atomUrls(xml)).toEqual(['https://a.example/p']);
+  });
+});
+
+describe('parseFeed: excluding unsuitable links', () => {
+  it('drops non-http(s) schemes', () => {
+    expect(
+      rssUrls([
+        'javascript:alert(1)',
+        'JavaScript:alert(1)',
+        'data:text/html,hi',
+        'mailto:a@example.com',
+        'ftp://x.example/f',
+        'file:///etc/passwd',
+        'blob:https://x.example/uuid',
+        'about:blank',
+        'vbscript:msgbox(1)',
+        'https://ok.example/',
+      ]),
+    ).toEqual(['https://ok.example/']);
+  });
+
+  it('drops obfuscated javascript: links', () => {
+    expect(rssUrls(['  java\tscript:alert(1)', 'java&#10;script:alert(1)'])).toEqual([]);
+  });
+
+  it('drops unparseable links', () => {
+    expect(rssUrls(['http://', 'http://[', 'https://'])).toEqual([]);
+  });
+
+  it('drops items with no link at all', () => {
+    expect(parsedItems(RSS2('<item><title>t</title></item>'))).toEqual([]);
+    expect(atomUrls(ATOM(ENTRY('<link rel="enclosure" href="https://x.example/a.mp3"/>')))).toEqual(
+      [],
+    );
+  });
+
+  it('returns ok with no items when everything is excluded', () => {
+    expect(parse(RSS2('<item><title>t</title><link>javascript:x</link></item>'))).toEqual({
+      kind: 'ok',
+      items: [],
+    });
+  });
+});
+
+describe('parseFeed: titles', () => {
+  const titles = (xml: string) => parsedItems(xml).map((i) => i.title);
+  const rssTitle = (inner: string) =>
+    `<item><title>${inner}</title><link>https://a.example/p</link></item>`;
+  const atomEntry = (title: string) => `<entry>${title}<link href="https://a.example/p"/></entry>`;
+
+  it('collapses runs of whitespace and trims', () => {
+    expect(titles(RSS2(rssTitle('  Hello \n\t  big\r\n world  ')))).toEqual(['Hello big world']);
+  });
+
+  it('treats NBSP and ideographic space as whitespace', () => {
+    expect(titles(RSS2(rssTitle(' A  B　C ')))).toEqual(['A B C']);
+  });
+
+  it('falls back to the URL for an empty or blank title', () => {
+    const body = [
+      '<item><link>/a</link></item>',
+      '<item><title></title><link>/b</link></item>',
+      '<item><title> \n\t </title><link>/c</link></item>',
+    ].join('');
+    expect(parsedItems(RSS2(body)).map((i) => [i.title, i.url])).toEqual([
+      ['https://feed.example/a', 'https://feed.example/a'],
+      ['https://feed.example/b', 'https://feed.example/b'],
+      ['https://feed.example/c', 'https://feed.example/c'],
+    ]);
+  });
+
+  it('uses the resolved absolute URL when the Atom title is empty', () => {
+    const xml = ATOM(
+      `<entry><title type="html">  </title><link href="p"/></entry>`,
+      'xml:base="https://t.example/d/"',
+    );
+    expect(titles(xml)).toEqual(['https://t.example/d/p']);
+  });
+
+  it('keeps markup in RSS titles as literal text (4.14)', () => {
+    expect(titles(RSS2(rssTitle('&lt;b&gt;x&lt;/b&gt; &amp;amp; y')))).toEqual([
+      '<b>x</b> &amp; y',
+    ]);
+    expect(titles(RSS2(rssTitle('<![CDATA[<b>x</b>]]>')))).toEqual(['<b>x</b>']);
+  });
+
+  it('keeps markup in Atom text and untyped titles as literal text', () => {
+    expect(titles(ATOM(atomEntry('<title type="text">&lt;i&gt;x&lt;/i&gt;</title>')))).toEqual([
+      '<i>x</i>',
+    ]);
+    expect(titles(ATOM(atomEntry('<title>&lt;i&gt;x&lt;/i&gt;</title>')))).toEqual(['<i>x</i>']);
+  });
+
+  it('extracts only the text of an Atom html title', () => {
+    expect(
+      titles(ATOM(atomEntry('<title type="html">&lt;b&gt;Bold&lt;/b&gt;  title</title>'))),
+    ).toEqual(['Bold title']);
+  });
+
+  it('drops script and style contents from an html title', () => {
+    const t = (v: string) => titles(ATOM(atomEntry(`<title type="html">${v}</title>`)));
+    expect(t('&lt;script&gt;alert(1)&lt;/script&gt;Hello')).toEqual(['Hello']);
+    expect(t('Hi &lt;style&gt;p{color:red}&lt;/style&gt;there')).toEqual(['Hi there']);
+    expect(t('&lt;script&gt;alert(1)&lt;/script&gt;')).toEqual(['https://a.example/p']);
+  });
+
+  it('decodes entities once for XML and once for HTML', () => {
+    expect(
+      titles(
+        ATOM(
+          atomEntry(
+            '<title type="html">Tom &amp;amp; Jerry &lt;b&gt;x&lt;/b&gt; &amp;lt;3 &amp;copy;</title>',
+          ),
+        ),
+      ),
+    ).toEqual(['Tom & Jerry x <3 ©']);
+  });
+
+  it('does not run or load anything while parsing an html title', () => {
+    const g = globalThis as unknown as { __pwned?: number };
+    g.__pwned = 0;
+    const payload =
+      '&lt;img src=x onerror=&quot;globalThis.__pwned=1&quot;&gt;' +
+      '&lt;script&gt;globalThis.__pwned=2&lt;/script&gt;' +
+      '&lt;svg onload=&quot;globalThis.__pwned=3&quot;&gt;&lt;/svg&gt;text';
+    expect(titles(ATOM(atomEntry(`<title type="html">${payload}</title>`)))).toEqual(['text']);
+    expect(g.__pwned).toBe(0);
+    delete g.__pwned;
+  });
+
+  it('uses the child text of an xhtml title without HTML parsing', () => {
+    const xml = ATOM(
+      atomEntry(
+        '<title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">X <b>H</b>\n  &amp;lt;i&amp;gt;</div></title>',
+      ),
+    );
+    expect(titles(xml)).toEqual(['X H &lt;i&gt;']);
+  });
+
+  it('applies whitespace normalization to xhtml titles', () => {
+    const xml = ATOM(
+      atomEntry(
+        '<title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"> a \n b </div></title>',
+      ),
+    );
+    expect(titles(xml)).toEqual(['a b']);
   });
 });
