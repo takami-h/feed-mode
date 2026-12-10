@@ -150,6 +150,21 @@
 - **フィードの XML が不正（`&nbsp;` などの未定義エンティティ）** — `parsererror` を検出して「読み込めなかった」と表示する（要件 4.13）。不正な XML の修復はしない
 - **TypeScript 7 と lint ツールの互換性** — 初期セットアップで確認し、互換性がなければ 1 つ前のメジャーバージョンに固定する
 
+## 実機スパイクの結果（タスク 2、2026-12-10）
+実機の Chrome 上で、検証用の一時コードを使って確認した（対象: `https://pc.watch.impress.co.jp/` とそのフィード。検証用コードは削除済み）。
+
+| 検証 | 結果 | 設計への影響 |
+|---|---|---|
+| activeTab の権限だけで、popup からタブと同じオリジンのフィードを fetch できるか | できた（`type=basic`、`status=200`、17,175 バイト。`permissions.contains` は https=false のまま） | 設計どおり。同一オリジンは追加の許可なしで取得できる |
+| `redirect: 'manual'` が別オリジンへのリダイレクトを `opaqueredirect` で返すか | 権限のあるオリジン（許可後の http）では `opaqueredirect`（`status=0`）。権限がないオリジンでは `TypeError: Failed to fetch` | 設計どおり。権限があるときの `TypeError` のあとの manual による探査が、redirect-blocked の判定に使える |
+| 許可ダイアログで popup が閉じるか。閉じた場合、許可は `permissions.contains` に反映されるか | popup は閉じた。開き直すと `contains` は http=true を返した。`request` の完了通知は popup が閉じるため受け取れない | 設計どおり。許可要求中の状態を session storage に保存して、開き直したときに再開する構成（PendingStore）が必須 |
+
+補足:
+- activeTab による一時的な許可は `permissions.contains` に反映されない（https=false のまま取得できた）。同一オリジンの判定に `contains` を使ってはならない。
+- 許可後の `redirect: 'follow'` は成功した（`redirected=true`）。ただし転送先の https オリジンは activeTab の対象だったため、「転送先に権限がない場合の失敗」そのものは、この検証では観測していない。分類の根拠は、権限のないオリジンが `TypeError` になる観測と、`opaqueredirect` の観測の組み合わせ。
+- http のフィード URL が https へ 301 で転送されることは、実サイト（PC Watch）で確認した。「同じホストの https に自動で切り替える」案（リスク欄）は、需要があれば後続の spec で検討する。
+- IPv6 ホストの権限パターンは、この検証では未確認。
+
 ## References
 - [chrome.scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting) — 注入の戻り値と制約
 - [chrome.permissions](https://developer.chrome.com/docs/extensions/reference/api/permissions) — request と contains、optional_host_permissions

@@ -17,7 +17,7 @@
   - 完了条件: ビルドが成功し、出力したディレクトリを Chrome にパッケージ化せずに読み込むと、エラーなく popup が開いて見出しが表示され、インストール時に全サイトへのアクセスの警告が出ない
   - _Requirements: 6.1, 6.2_
 
-- [ ] 2. 実機の Chrome で、設計の前提をスパイクで検証する
+- [x] 2. 実機の Chrome で、設計の前提をスパイクで検証する
   - 1.2 の拡張機能に一時的な検証用のコードを足し、次の 3 点を確かめる
     - activeTab の権限だけで、popup からタブと同じオリジンのフィードを fetch できるか
     - 権限のあるオリジンへのリクエストを redirect: manual で送ったとき、別オリジンへのリダイレクトが opaqueredirect として返るか
@@ -189,4 +189,5 @@
 - **4.3 の結果と設計との差分**: `originPattern` は設計の `string` ではなく `string | null` を返す（http(s) 以外や不正な入力は null。`hasHostAccess` と `requestHostAccess` は null のとき chrome を呼ばず false）。ポート番号はパターンから落とす（Chrome の仕様では、ポートなしのパターンは全ポートに一致するので、非標準ポートのフィードでも取得できる。付与範囲はそのホストの全ポートに広がる）。`requestHostAccess` は `chrome.permissions.request` を同期的に呼ぶので、5.3 は、クリックのハンドラ内で、await を挟まずに呼ぶこと。`PendingRequest` は `{ feedUrl, origin }` で、どちらも http(s) の URL でなければ読み出しは null。IPv6 ホストのパターンは実機で未確認（Task 2 の実機確認のついでに試す）。design.md の HostAccess のシグネチャは、`string | null` に直しておくとよい
 - **4.4 の結果**: `getActiveTab(): Promise<{ id, url: string | null } | null>`（`query({ active: true, currentWindow: true })`。失敗や id なしは null）と、`openInNewTab(url, { background }): Promise<void>`（設計どおり戻り値なし。開けなかった場合も呼び出し側には分からない）。URL は `new URL` で検証し、http(s) の `href` だけを `tabs.create({ url, active: !background })` に渡す（前後の空白や大文字小文字は正規化して開く）。前面で開くと popup が閉じ、背面なら開いたままになる挙動はブラウザ側の動作で、単体テストの対象外（実機確認で見る）
 - **1.2 の実機確認（完了）**: ユーザーが dist/ を実機の Chrome に読み込み、アイコンが出て、popup が開いて見出し「最近の記事」が表示されることを確認した（2026-12-10）。現時点では幅の指定がないため、見出しが縦に折り返されて見えるが、5.5 のスタイルで解消する想定の挙動。全サイトへのアクセスの警告は、manifest に host_permissions を宣言していないこと（`src/manifest.test.ts` が検証）で出ない設計
+- **タスク 2（スパイク）の結果（2026-12-10）**: 3 点とも設計の想定どおりで、Controller と FetchFeed の設計変更は不要。詳細は research.md の「実機スパイクの結果」。4.1 と 5.x に進める。注意点: `permissions.contains` は activeTab の一時権限を反映しない（同一オリジンの判定に使わない）。許可ダイアログで popup は閉じ、`request` の完了通知は受け取れない（開き直したときの再開は PendingStore と `contains` で行う）
 
