@@ -98,7 +98,7 @@
   - _Boundary: HostAccess, PendingStore_
   - _Requirements: 3.3, 3.6, 3.9, 6.5, 6.6_
 
-- [ ] 4.4 (P) アクティブタブを取得し、記事を新しいタブで開く
+- [x] 4.4 (P) アクティブタブを取得し、記事を新しいタブで開く
   - アクティブタブの ID と URL を取得する
   - 記事を新しいタブで開く。前面に開くか背面に開くかを指定でき、http(s) 以外の URL は開かない
   - 完了条件: Chrome API をモックしたテストで、前面と背面の指定がタブ作成の active に反映され、javascript: などの URL ではタブが作成されない
@@ -187,4 +187,5 @@
 - **3.6 の結果**: ファイル名は設計書どおり `src/feed/format-date.ts`（エクスポートは `formatDateTime(date: Date): string`）。Invalid Date は空文字列を返す。日時のない記事（null）の扱いは 5.4 の UI 側で行い、この関数には null を渡さない。年は 4 桁に 0 埋めし、負の年は想定外（表示が崩れるが実用上は到達しない）
 - **4.2 の結果と注意**: `detectFeeds(tabId)` は `{ kind: 'ok', feeds } | { kind: 'unavailable' }` を返す（フィードなしは `ok` で `feeds: []`。制限ページや注入の失敗は `unavailable`）。注入する `extractFeedLinks` は自己完結が必須で、本番のビルド（Vite 8 の既定の minify と target）でも自己完結が保たれることをレビューで確認済み。ただし `build.target` を下げる、`keepNames` を有効にするなどの設定変更で壊れうる。vite.config.ts を変えるときは、ビルド後の関数を `toString()` から再構築して動くかを確認する。結果の不正な要素は、全体を不可にせず捨てる。大量の link への上限は設けていない（設計に記載なし）
 - **4.3 の結果と設計との差分**: `originPattern` は設計の `string` ではなく `string | null` を返す（http(s) 以外や不正な入力は null。`hasHostAccess` と `requestHostAccess` は null のとき chrome を呼ばず false）。ポート番号はパターンから落とす（Chrome の仕様では、ポートなしのパターンは全ポートに一致するので、非標準ポートのフィードでも取得できる。付与範囲はそのホストの全ポートに広がる）。`requestHostAccess` は `chrome.permissions.request` を同期的に呼ぶので、5.3 は、クリックのハンドラ内で、await を挟まずに呼ぶこと。`PendingRequest` は `{ feedUrl, origin }` で、どちらも http(s) の URL でなければ読み出しは null。IPv6 ホストのパターンは実機で未確認（Task 2 の実機確認のついでに試す）。design.md の HostAccess のシグネチャは、`string | null` に直しておくとよい
+- **4.4 の結果**: `getActiveTab(): Promise<{ id, url: string | null } | null>`（`query({ active: true, currentWindow: true })`。失敗や id なしは null）と、`openInNewTab(url, { background }): Promise<void>`（設計どおり戻り値なし。開けなかった場合も呼び出し側には分からない）。URL は `new URL` で検証し、http(s) の `href` だけを `tabs.create({ url, active: !background })` に渡す（前後の空白や大文字小文字は正規化して開く）。前面で開くと popup が閉じ、背面なら開いたままになる挙動はブラウザ側の動作で、単体テストの対象外（実機確認で見る）
 
