@@ -126,7 +126,8 @@ feed-mode/
     │   ├── parse-date.ts         # RFC 822 / RFC 3339 / W3CDTF の日付 → Date | null
     │   ├── parse-feed.ts         # XML 文字列 → FeedItem[]（RSS 2.0 / RSS 1.0 / Atom）
     │   ├── select-latest.ts      # 日付の降順で上位 N 件（日付なしは末尾）
-    │   └── __fixtures__/         # テスト用のフィード XML（rss2、rss1、atom、sjis、eucjp、不正な XML など）
+    │   ├── format-date.ts        # Date → "YYYY-MM-DD HH:mm"（ローカルタイムゾーン）。DOM と chrome に依存しない純粋関数なので feed に置く
+    │   └── __fixtures__/         # テスト用のフィード XML（rss2、rss1、atom、sjis と eucjp の宣言あり・なし）。不正な XML はテスト内に直接書く
     ├── net/
     │   └── fetch-feed.ts         # fetch、タイムアウト、HTTP エラー、リダイレクトの判別、デコード
     ├── chrome/                   # Chrome API の薄いアダプタ
@@ -140,12 +141,10 @@ feed-mode/
         ├── popup.css             # light-dark() による配色、フォーカス表示
         ├── main.ts               # エントリポイント。依存を組み立てて controller を起動する
         ├── controller.ts         # 状態遷移（PopupState）と各処理の組み立て
-        ├── render.ts             # PopupState → DOM（textContent のみ）
-        ├── format-date.ts        # Date → "YYYY-MM-DD HH:mm"（ローカルタイムゾーン）
-        └── messages.ts           # 表示文言の定数（日本語）
+        └── render.ts             # PopupState → DOM（textContent のみ）。表示文言の定数 MESSAGES（日本語）もここに置く
 ```
 
-テストは対象と同じディレクトリに `*.test.ts` として置く（例: `src/feed/parse-feed.test.ts`）。
+テストは対象と同じディレクトリに `*.test.ts` として置く（例: `src/feed/parse-feed.test.ts`）。上の図にはないテストとして、`src/manifest.test.ts`（manifest の契約）、`src/popup/main.test.ts`（実アダプタの結線の煙テスト）、`src/feed/timezone.test.ts`（TZ 固定の確認）、`src/feed/types.test.ts`、`vitest.setup.ts` がある。
 
 ### Modified Files
 - なし（greenfield）
@@ -233,15 +232,15 @@ graph TB
 | 1.3 | 重複の除去 | ExtractFeedLinks | `extractFeedLinks` | — |
 | 1.4 | フィードなしの表示 | Controller、Render | `PopupState.no-feeds` | popup を開く |
 | 1.5 | 使用できないページの表示 | DetectFeeds、Controller、Render | `DetectFeedsResult.unavailable` | popup を開く |
-| 2.1 | 最初のフィードを表示 | Controller | `chooseInitialFeed` | popup を開く |
-| 2.2 | 選択肢とラベル | Render | `FeedLink.title`、`labelOf` | — |
-| 2.3 | フィードが 1 つなら選択肢を出さない | Render | `RenderModel.feeds.length` | — |
+| 2.1 | 最初のフィードを表示 | Controller | 起動処理での初期選択（`startController`） | popup を開く |
+| 2.2 | 選択肢とラベル | Render | `FeedLink.title`、`feedLabel`（Render 内） | — |
+| 2.3 | フィードが 1 つなら選択肢を出さない | Render | `FeedContext.feeds.length` | — |
 | 2.4 | フィードの切り替え | Controller、Render | `onSelectFeed` | — |
 | 3.1 | 取得の開始 | Controller、FetchFeed | `fetchFeed` | popup を開く |
 | 3.2 | 読み込み中の表示 | Render | `PopupState.loading` | — |
 | 3.3 | 許可済みなら許可を求めずに取得 | HostAccess、Controller | `hasHostAccess` | popup を開く |
 | 3.4 | 別オリジンの許可要求の表示 | Controller、Render | `PopupState.needs-permission` | 許可要求 |
-| 3.5 | 同一オリジンで権限不足のときの許可要求 | Controller | `classifyFailure` | 取得の失敗を判別 |
+| 3.5 | 同一オリジンで権限不足のときの許可要求 | Controller | 取得の失敗の分類（`runFetch` 内） | 取得の失敗を判別 |
 | 3.6 | ボタンを押したときだけダイアログを出す | HostAccess、Controller | `requestHostAccess` | 許可要求 |
 | 3.7 | 許可されたら再開 | Controller | `onRequestPermission` | 許可要求 |
 | 3.8 | 拒否されたときの表示 | Controller、Render | `needs-permission.denied` | 許可要求 |
@@ -254,13 +253,13 @@ graph TB
 | 4.2 | 文字コード | DecodeFeed | `decodeFeed` | — |
 | 4.3 | 降順で上位 10 件 | SelectLatest | `selectLatest` | — |
 | 4.4 | 10 件未満ならすべて表示 | SelectLatest | `selectLatest` | — |
-| 4.5 | タイトルと日時を表示 | Render | `renderItems` | — |
+| 4.5 | タイトルと日時を表示 | Render | `render`（記事一覧） | — |
 | 4.6 | 更新日時を優先し、なければ公開日時 | ParseFeed | 日付要素の優先順位 | — |
 | 4.7 | 「YYYY-MM-DD HH:mm」形式のローカル日時 | FormatDate | `formatDateTime` | — |
 | 4.8 | 日時なしは末尾に置き、日時を表示しない | ParseDate、SelectLatest、Render | `FeedItem.date: Date \| null` | — |
 | 4.9 | タイトルが空なら URL を表示 | ParseFeed | `FeedItem.title` | — |
 | 4.10 | 相対リンクの解決 | ParseFeed | `xml:base`、フィード URL | — |
-| 4.11 | http(s) 以外のリンクは除外 | ParseFeed | `isHttpUrl` | — |
+| 4.11 | http(s) 以外のリンクは除外 | ParseFeed | リンク解決後の http(s) の判定（`resolveItemUrl`） | — |
 | 4.12 | 記事なしの表示 | Controller、Render | `PopupState.empty` | — |
 | 4.13 | 解析失敗の表示 | ParseFeed、Controller、Render | `ParseFeedResult.invalid` | — |
 | 4.14 | マークアップを実行しない | ParseFeed、Render、eslint 設定 | `textContent` のみで描画 | — |
@@ -379,7 +378,7 @@ export function parseFeedDate(value: string | null | undefined): Date | null;
 - 相対リンクは、その要素から祖先へたどった `xml:base` を順に解決した基準 URL で解決する。`xml:base` がなければフィードの URL を基準にする（4.10）
 - `http:` / `https:` 以外、または解決できないリンクの記事は除外する（4.11）
 - タイトル
-  - Atom で `type="html"` の場合: 値を `parser.parseFromString(v, 'text/html')` で解析し、`body.textContent` を使う（inert なドキュメントなので、スクリプトもリソースも実行・読み込みされない）
+  - Atom で `type="html"` の場合: 値を `parser.parseFromString(v, 'text/html')` で解析し、`script` と `style` の要素を取り除いてから `body.textContent` を使う（inert なドキュメントなので、スクリプトもリソースも実行・読み込みされない。取り除くのは、`textContent` にスクリプトの本文が混ざらないようにするため）
   - Atom で `type="xhtml"` の場合: 子要素の `textContent` を使う
   - それ以外: 要素の `textContent` を使う
   - いずれも空白を正規化（連続する空白を 1 つにまとめ、前後を除く）し、空なら URL を使う（4.9、4.14）
@@ -410,7 +409,7 @@ export function selectLatest(items: readonly FeedItem[], max?: number): FeedItem
 **Responsibilities & Constraints**
 - 呼び出し 1 回ごとに `AbortSignal.timeout(FETCH_TIMEOUT_MS)` を 1 つ作る。本文の読み込みと probe のリクエストも同じ signal で中断する
 - `fetch(url, { signal, credentials: 'omit', cache: 'no-store' })`（Cookie は送らない。サイトのセッションに依存しない一時的な閲覧のため）
-- 失敗の分類は「取得の失敗を判別する」フローに従う。`TypeError` の場合は `fetch(url, { redirect: 'manual', signal, credentials: 'omit' })` を 1 回だけ行い、`type === 'opaqueredirect'` なら `redirect-blocked` とする
+- 失敗の分類は「取得の失敗を判別する」フローに従う。`TypeError` の場合は `fetch(url, { redirect: 'manual', signal, credentials: 'omit', cache: 'no-store' })` を 1 回だけ行い、`type === 'opaqueredirect'` なら `redirect-blocked` とする
 - 「同一オリジンで contains が false」の判定は FetchFeed では行わない。`network` として返し、Controller が判定する（chrome 層への依存を避けるため）
 - 例外は投げず、すべて `FetchFeedResult` として返す
 
@@ -463,10 +462,12 @@ export function detectFeeds(tabId: number): Promise<DetectFeedsResult>;
 #### HostAccess
 
 ```typescript
-export function originPattern(origin: string): string; // "https://example.com" → "https://example.com/*"
+export function originPattern(origin: string): string | null; // "https://example.com" → "https://example.com/*"。http(s) 以外や不正な URL は null
 export function hasHostAccess(origin: string): Promise<boolean>;   // permissions.contains
 export function requestHostAccess(origin: string): Promise<boolean>; // permissions.request。ユーザー操作の中で同期的に呼ぶ
 ```
+- `originPattern` はポートを捨てる（ポートなしのパターンは全ポートに一致する）。そのため、許可の範囲は「その scheme と host の全ポート」になり、フィードのオリジンより少し広い。確実に有効なパターンになることを優先した
+- `originPattern` が `null` の場合、`hasHostAccess` と `requestHostAccess` は Chrome の API を呼ばずに `false` を返す
 - `requestHostAccess` が reject された場合（宣言していないオリジンなど）は `false` として扱う
 - 対象は `http:` / `https:` のオリジンだけ（ExtractFeedLinks が http(s) 以外のフィードを除外済み）
 
@@ -516,7 +517,7 @@ export type PopupState =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'no-feeds' }
   | { readonly kind: 'needs-permission'; readonly context: FeedContext; readonly origin: string; readonly denied: boolean }
-  | { readonly kind: 'fetch-failed'; readonly context: FeedContext; readonly reason: 'timeout' | 'network' | 'http'; readonly status?: number }
+  | { readonly kind: 'fetch-failed'; readonly context: FeedContext | null; readonly reason: 'timeout' | 'network' | 'http'; readonly status?: number }
   | { readonly kind: 'redirect-blocked'; readonly context: FeedContext }
   | { readonly kind: 'parse-failed'; readonly context: FeedContext }
   | { readonly kind: 'empty'; readonly context: FeedContext }
@@ -546,12 +547,13 @@ export function startController(deps: ControllerDeps, onState: (state: PopupStat
 ```
 
 **Implementation Notes**
-- **起動**: `getActiveTab` が null、またはタブの URL がない場合は `unavailable` にする
+- **起動**: `getActiveTab` が null、またはタブの URL がない、あるいは http(s) でない場合は `unavailable` にする（検出に進まない）
+- **想定外の例外**: 起動中など、`context` がまだないときの想定外の例外は、`fetch-failed`（`reason: 'network'`、`context: null`）にする。`context` が `null` のときの再試行は、起動処理からやり直す
 - **取得**: アクセスできる場合（タブと同一オリジン、または `hasHostAccess` が true）は `fetchFeed` を呼ぶ。`ok` なら `parseFeed(text, finalUrl, parser)` と `selectLatest` を行い、`ready`、`empty`、`parse-failed` のいずれかにする
   - `network` が返り、フィードがタブと同一オリジンで `hasHostAccess` が false の場合は、`needs-permission` にする（3.5）
 - **フィードの切り替えと再試行**: 古いリクエストの結果を捨てるため、取得のたびに世代番号を増やす。結果を受け取ったとき、世代番号が最新でなければ無視する
 - **許可要求**: `onRequestPermission` は、`requestHostAccess(origin)` を呼んだのと同じ同期処理の中で `savePending(tabId, {feedUrl, origin})` を呼ぶ。その後で両方の Promise を待つ。結果が true なら `clearPending` して取得する。false なら `denied: true` にして `clearPending` する
-- **再開**: 起動時に `pending` があり、`hasHostAccess(pending.origin)` が true の場合は、そのフィードを選択して取得する（3.9）
+- **再開**: 起動時に `pending` があれば、検出したフィードのうち `pending.feedUrl` と一致するものを選択して、通常の取得の流れに進む（3.9）。アクセス権の確認は、選択したフィードのオリジンに対する `hasHostAccess` で行う。許可済みならそのまま取得し、未許可なら `needs-permission`（`denied: false`）になる
 
 #### Render
 
@@ -567,8 +569,11 @@ export function render(root: HTMLElement, state: PopupState, actions: PopupActio
 **UI の構造**（popup.html）
 - `<main>`。見出し `<h1>` はページのタイトル（例: 「最近の記事」）
 - フィードの選択: `<label for>` + ネイティブの `<select>`。フィードが 2 つ以上のときだけ表示する（2.3）。選択肢のラベルは `title ?? url`（2.2）
-- 状態メッセージ: `role="status"` の領域 1 つに、メッセージと、必要に応じてボタン（許可する、もう一度許可する、再試行）やリンクを置く（3.4、3.8、3.11、3.13）
-  - 読み込み中は `<progress>`（値なし）を表示し、ライブリージョンでは読み上げない（3.2）
+- 状態メッセージ: `role="status"` の領域を、root ごとに 1 つだけ作って残す（同じノードを外さず、描画のたびに中身だけを入れ替える。スクリーンリーダーは、すでに DOM にあるライブリージョンの変化を読み上げるため）。メッセージと、必要に応じてボタン（許可する、もう一度許可する、再試行）やリンクを、その中に置く（3.4、3.8、3.11、3.13）
+  - メッセージのない状態（記事一覧の表示中）では、領域を空のまま残す。空の領域は CSS の `:empty` で枠を消す（`display: none` にするとアクセシビリティツリーから外れるので使わない）
+  - DOM の順序は、フィードの選択 → 状態メッセージの領域 → `<progress>` または記事一覧
+  - 読み込み中は、領域に「読み込み中…」のメッセージを置き、`<progress>`（値なし）は領域の外に置く。進捗の表示は読み上げさせない（3.2）
+  - 表示文言は、`render.ts` が公開する定数 `MESSAGES` にまとめる
 - 記事一覧: `<ol>` の各項目に `<a href={url}>{title}</a>` と `<time datetime={ISO}>{YYYY-MM-DD HH:mm}</time>` を置く（4.5）。日時がない記事には `<time>` を出さない（4.8）
 - リンクの `click` と、中クリックの `auxclick`（`button === 1`）を処理する。`preventDefault()` してから `actions.onOpenItem(url, { background })` を呼ぶ（5.1、5.3）
   - `background` は、`auxclick` の場合、または `click` で `metaKey` か `ctrlKey` が押されている場合に true（5.4）
