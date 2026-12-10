@@ -125,7 +125,7 @@
   - _Depends: 3.4, 3.5, 4.1, 4.3_
   - _Requirements: 2.4, 3.3, 3.5, 3.10, 3.11, 3.12, 3.13, 4.12, 4.13_
 
-- [ ] 5.3 アクセス許可の要求と、popup を開き直したときの再開を実装する
+- [x] 5.3 アクセス許可の要求と、popup を開き直したときの再開を実装する
   - 別オリジンで未許可なら、対象のオリジンを示した許可待ちの状態にする
   - 許可ボタンの操作では、ほかの非同期処理より前に許可の要求を同期的に呼び、同じ処理の中で許可要求中の状態を保存する。許可されたら取得し、拒否されたら拒否済みの許可待ちにする
   - 起動時に許可要求中の状態があり、そのフィードが検出結果に含まれていればそれを選び、なければ最初のフィードを選ぶ。許可済みならそのまま取得し、未許可なら許可待ちにする
@@ -195,4 +195,6 @@
 - 設計との差分: `fetch-failed.context` を `FeedContext | null` にした（フィードを選ぶ前の想定外の例外のため）。5.4 の描画は null の context（フィード選択と再試行の対象がない）を扱うこと。5.2 は、context が null のときの `onRetry`（起動からやり直す）を決めること。design.md の該当箇所を直しておく。タブの URL が http(s) 以外のときは、検出の前に `unavailable` にする（設計より厳しい）。`console.warn` の形は `('feed-mode: unexpected error', { kind: 'unexpected', url, error })`。5.2 が `beginFetch` を埋めるとき、`startController` は起動の完了で解決させ、取得までは待たない（取得は未 await）。5.1 のテストは `fetchFeed` のモックが必要になる
 - **5.2 の結果と 5.3 / 5.4 への引き継ぎ**: `beginFetch(context)` に取得のパイプラインが入った。同一オリジン（`URL.origin` が、タブと、フィードで一致）は `hasHostAccess` を呼ばずに取得し、別オリジンは `hasHostAccess(オリジン)` が false なら、取得せずに `needs-permission { context, origin, denied: false }` を出す。同一オリジンで `network` 失敗、かつ未許可なら、警告なしで `needs-permission` にする。結果の対応: `ok` は `parseFeed(text, finalUrl, deps.createParser())`、`invalid` は `parse-failed`、0 件は `empty`、それ以外は `ready`（`selectLatest` で最大 10 件）。`timeout` は `fetch-failed`（reason `timeout`）、`http-error` は `fetch-failed`（reason `http` と status）、`redirect-blocked` は context 付きの `redirect-blocked`（5.4 はこの context のフィード URL でリンクを出す）。警告は `('feed-mode: fetch failed', { kind, url[, status] })`、`('feed-mode: parse failed', { kind: 'parse-failed', url })`、想定外は `('feed-mode: unexpected error', { kind: 'unexpected', url, error })`
 - 5.2 の補足: 古い結果の破棄は、`beginFetch` ごとの世代番号と、各 await の後ろの `isStale()` で行う（`hasHostAccess` の後ろ 2 か所は、再レビューでテストを追加済み。catch 内の `isStale()` のテストはない）。`onSelectFeed(url)` は `context.feeds` から探し、未知の URL と context が null のときは無視する。`onRetry` は、context があれば `loading` → 再取得、null なら `{ loading, context: null }` を出して起動からやり直す。`onRequestPermission` はまだ空（5.3）。5.3 では、`needs-permission` から別のフィードを選んだときの扱いは `onSelectFeed` の既存の動作（loading → 許可の再確認）のまま。`onState` と `console.warn` が catch の中で例外を投げた場合は保護していない（描画コールバックは信頼するコードとして扱う）。5.1 のテストは、既定の `fetchFeed` モックを「解決しない Promise」に、記事を開くテストは「`fetchFeed` の呼び出しが起動時の 1 回だけ」に変えている
+- **5.3 の結果と 5.4 / 6.x への引き継ぎ**: `actions.onRequestPermission()` が、`awaiting`（いま許可待ちの状態が表示されているとき）だけ動く（2 回目のクリックは無視）。`requestHostAccess(origin)` を最初に、続けて `savePending(tabId, { feedUrl, origin })` を、どちらも await なしで同期的に呼ぶ。許可されたら `loading` → 取得、拒否や例外なら pending を消して `needs-permission { denied: true }`。pending は、取得を開始した時点と拒否のときに消す（保存の途中の書き込みを追い越さないよう、削除は保存の後ろに連ねる）。起動時は、検出の後で `loadPending(tab.id)` し、pending のフィードが検出結果にあればそれを選び、なければ最初のフィードを選ぶ。許可済みなら取得、未許可なら `needs-permission { denied: false }`（開き直したあとは、拒否と、ダイアログを閉じただけを区別できないため）
+- **5.4 への注意（重要）**: 許可ボタンのクリックのリスナーから `actions.onRequestPermission()` を**直接**呼ぶこと。await や setTimeout、Promise の `then` を前に挟むと、ユーザー操作の扱いが失われて許可ダイアログが出ない。**6.2（実機確認）への注意**: 許可された直後に、別オリジンのフィードでは `hasHostAccess` を再確認してから取得する（`contains` が許可の直後に true を返すかは、実機で確認する。false が返るなら、許可後は再確認を省いて直接取得する変更が必要）
 

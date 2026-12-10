@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeedItem, FeedLink } from '../feed/types';
+import type { PendingRequest } from '../chrome/pending-store';
 import type { FetchFeedResult } from '../net/fetch-feed';
 import {
   startController,
@@ -17,9 +18,9 @@ function makeDeps(overrides: Partial<ControllerDeps> = {}): ControllerDeps {
     detectFeeds: vi.fn().mockResolvedValue({ kind: 'ok', feeds: [rss] }),
     hasHostAccess: vi.fn(),
     requestHostAccess: vi.fn(),
-    loadPending: vi.fn(),
-    savePending: vi.fn(),
-    clearPending: vi.fn(),
+    loadPending: vi.fn().mockResolvedValue(null),
+    savePending: vi.fn().mockResolvedValue(undefined),
+    clearPending: vi.fn().mockResolvedValue(undefined),
     // 5.1 のテストは起動までを見る。取得は終わらない Promise にして、状態が loading のままにする
     fetchFeed: vi.fn().mockReturnValue(new Promise(() => {})),
     openInNewTab: vi.fn().mockResolvedValue(undefined),
@@ -644,6 +645,434 @@ describe('stale results after hasHostAccess', () => {
       expect(states.map((s) => s.kind)).not.toContain('needs-permission');
       expect(states.map((s) => s.kind)).not.toContain('fetch-failed');
       expect(warn).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// ---- 5.3: アクセス許可の要求と、開き直したときの再開 ----
+
+describe('permission flow', () => {
+  const blogTab = { id: 7, url: 'https://blog.example/post' };
+  const origin = 'https://example.com';
+  const atomXml =
+    '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>B1</title><link href="https://example.com/b/1"/><updated>2024-02-01T00:00:00Z</updated></entry></feed>';
+  const ctxB = { feeds: [rss, atom], selected: atom };
+  const ctxAB = { feeds: [rss, atom], selected: rss };
+  const needsA = { kind: 'needs-permission', context: ctxAB, origin, denied: false };
+  const deniedA = { ...needsA, denied: true };
+
+  function permDeps(overrides: Partial<ControllerDeps> = {}): ControllerDeps {
+    return makeDeps({
+      getActiveTab: vi.fn().mockResolvedValue(blogTab),
+      detectFeeds: vi.fn().mockResolvedValue({ kind: 'ok', feeds: [rss, atom] }),
+      // 起動時は未許可、許可後の確認は許可済み
+      hasHostAccess: vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true),
+      fetchFeed: vi
+        .fn()
+        .mockImplementation(async (url: string) =>
+          url === rss.url ? ok(rssXml(1)) : ok(atomXml, atom.url),
+        ),
+      createParser: () => new DOMParser(),
+      ...overrides,
+    });
+  }
+
+  async function atNeedsPermission(
+    deps: ControllerDeps,
+  ): Promise<{ states: PopupState[]; actions: PopupActions }> {
+    const r = await run(deps);
+    await flush();
+    expect(r.states.at(-1)).toEqual(needsA);
+    return r;
+  }
+
+  describe('the button handler', () => {
+    it('calls requestHostAccess, then savePending, both synchronously (before any await)', async () => {
+      const req = deferred<boolean>();
+      const deps = permDeps({ requestHostAccess: vi.fn().mockReturnValue(req.promise) });
+      const { actions } = await atNeedsPermission(deps);
+      actions.onRequestPermission();
+      // マイクロタスクを 1 つも進めていない時点
+      expect(deps.requestHostAccess).toHaveBeenCalledTimes(1);
+      expect(deps.requestHostAccess).toHaveBeenCalledWith(origin);
+      expect(deps.savePending).toHaveBeenCalledTimes(1);
+      expect(deps.savePending).toHaveBeenCalledWith(7, { feedUrl: rss.url, origin });
+      const order = (m: unknown): number =>
+        (m as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder[0] ?? -1;
+      expect(order(deps.requestHostAccess)).toBeLessThan(order(deps.savePending));
+      req.resolve(false);
+      await flush();
+    });
+
+    it('saves the feed that is currently selected (after switching)', async () => {
+      const deps = permDeps({
+        hasHostAccess: vi.fn().mockResolvedValue(false),
+        requestHostAccess: vi.fn().mockReturnValue(new Promise(() => {})),
+      });
+      const { states, actions } = await run(deps);
+      await flush();
+      actions.onSelectFeed(atom.url);
+      await flush();
+      expect(states.at(-1)).toEqual({ ...needsA, context: ctxB });
+      actions.onRequestPermission();
+      expect(deps.savePending).toHaveBeenCalledWith(7, { feedUrl: atom.url, origin });
+    });
+
+    it('is ignored unless a needs-permission state is showing', async () => {
+      const deps = permDeps({ hasHostAccess: vi.fn().mockResolvedValue(true) });
+      const { states, actions } = await run(deps);
+      actions.onRequestPermission(); // loading
+      await flush();
+      actions.onRequestPermission(); // ready
+      await flush();
+      expect(states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+      expect(deps.requestHostAccess).not.toHaveBeenCalled();
+      expect(deps.savePending).not.toHaveBeenCalled();
+    });
+
+    it('a second click while the request is pending is ignored', async () => {
+      const req = deferred<boolean>();
+      const deps = permDeps({ requestHostAccess: vi.fn().mockReturnValue(req.promise) });
+      const { actions } = await atNeedsPermission(deps);
+      actions.onRequestPermission();
+      actions.onRequestPermission();
+      expect(deps.requestHostAccess).toHaveBeenCalledTimes(1);
+      expect(deps.savePending).toHaveBeenCalledTimes(1);
+      req.resolve(false);
+      await flush();
+    });
+  });
+
+  describe('granted', () => {
+    it('fetches the selected feed, ends in ready, and clears pending for the tab', async () => {
+      const deps = permDeps({ requestHostAccess: vi.fn().mockResolvedValue(true) });
+      const { states, actions } = await atNeedsPermission(deps);
+      actions.onRequestPermission();
+      await flush();
+      expect(states.map((s) => s.kind)).toEqual([
+        'loading',
+        'needs-permission',
+        'loading',
+        'ready',
+      ]);
+      expect(states[2]).toEqual({ kind: 'loading', context: ctxAB });
+      expect(states[3]).toMatchObject({ kind: 'ready', context: ctxAB });
+      expect(deps.fetchFeed).toHaveBeenCalledTimes(1);
+      expect(deps.fetchFeed).toHaveBeenCalledWith(rss.url);
+      expect(deps.clearPending).toHaveBeenCalledTimes(1);
+      expect(deps.clearPending).toHaveBeenCalledWith(7);
+      expect(deps.requestHostAccess).toHaveBeenCalledTimes(1);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('does not clear pending before the save has finished', async () => {
+      const save = deferred<void>();
+      const deps = permDeps({
+        requestHostAccess: vi.fn().mockResolvedValue(true),
+        savePending: vi.fn().mockReturnValue(save.promise),
+      });
+      const { actions } = await atNeedsPermission(deps);
+      actions.onRequestPermission();
+      await flush();
+      expect(deps.clearPending).not.toHaveBeenCalled();
+      save.resolve();
+      await flush();
+      expect(deps.clearPending).toHaveBeenCalledWith(7);
+    });
+  });
+
+  describe('denied', () => {
+    it('shows needs-permission with denied=true, clears pending, does not fetch', async () => {
+      const deps = permDeps({ requestHostAccess: vi.fn().mockResolvedValue(false) });
+      const { states, actions } = await atNeedsPermission(deps);
+      actions.onRequestPermission();
+      await flush();
+      expect(states).toEqual([{ kind: 'loading', context: ctxAB }, needsA, deniedA]);
+      expect(deps.clearPending).toHaveBeenCalledTimes(1);
+      expect(deps.clearPending).toHaveBeenCalledWith(7);
+      expect(deps.fetchFeed).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('the button works again after a denial (asks again, saves again)', async () => {
+      const deps = permDeps({
+        requestHostAccess: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true),
+      });
+      const { states, actions } = await atNeedsPermission(deps);
+      actions.onRequestPermission();
+      await flush();
+      actions.onRequestPermission();
+      await flush();
+      expect(deps.requestHostAccess).toHaveBeenCalledTimes(2);
+      expect(deps.savePending).toHaveBeenCalledTimes(2);
+      expect(states.map((s) => s.kind)).toEqual([
+        'loading',
+        'needs-permission',
+        'needs-permission',
+        'loading',
+        'ready',
+      ]);
+    });
+
+    it.each([
+      ['rejects', () => vi.fn().mockRejectedValue(new Error('x'))],
+      [
+        'throws synchronously',
+        () =>
+          vi.fn().mockImplementation(() => {
+            throw new Error('x');
+          }),
+      ],
+    ])('requestHostAccess %s -> treated as denied, nothing unhandled', async (_n, make) => {
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        const deps = permDeps({ requestHostAccess: make() as ControllerDeps['requestHostAccess'] });
+        const { states, actions } = await atNeedsPermission(deps);
+        actions.onRequestPermission();
+        await flush();
+        expect(states.at(-1)).toEqual(deniedA);
+        expect(deps.clearPending).toHaveBeenCalledWith(7);
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    });
+  });
+
+  describe('pending store failures never block the flow', () => {
+    it.each([
+      ['savePending rejects', { savePending: vi.fn().mockRejectedValue(new Error('s')) }],
+      [
+        'savePending throws',
+        {
+          savePending: vi.fn().mockImplementation(() => {
+            throw new Error('s');
+          }),
+        },
+      ],
+      ['clearPending rejects', { clearPending: vi.fn().mockRejectedValue(new Error('c')) }],
+    ])('%s -> still ready, one warning', async (_n, extra) => {
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        const deps = permDeps({
+          requestHostAccess: vi.fn().mockResolvedValue(true),
+          ...extra,
+        } as Partial<ControllerDeps>);
+        const { states, actions } = await atNeedsPermission(deps);
+        actions.onRequestPermission();
+        await flush();
+        expect(states.at(-1)).toMatchObject({ kind: 'ready', context: ctxAB });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith('feed-mode: unexpected error', {
+          kind: 'unexpected',
+          url: expect.any(String),
+          error: expect.any(Error),
+        });
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    });
+  });
+
+  describe('stale outcomes while the request is pending', () => {
+    it.each([
+      ['onSelectFeed', (a: PopupActions) => a.onSelectFeed(atom.url)],
+      ['onRetry', (a: PopupActions) => a.onRetry()],
+    ])('%s then the request resolves: its outcome is dropped', async (_n, act) => {
+      for (const outcome of [true, false]) {
+        warn.mockClear();
+        const req = deferred<boolean>();
+        const deps = permDeps({
+          requestHostAccess: vi.fn().mockReturnValue(req.promise),
+          // 許可済みの確認は常に true（切り替え先は取得できる）
+          hasHostAccess: vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true),
+        });
+        const { states, actions } = await atNeedsPermission(deps);
+        actions.onRequestPermission();
+        act(actions);
+        await flush();
+        const before = states.length;
+        const fetches = (deps.fetchFeed as ReturnType<typeof vi.fn>).mock.calls.length;
+        req.resolve(outcome);
+        await flush();
+        expect(states).toHaveLength(before);
+        expect((deps.fetchFeed as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(fetches);
+        // 取得を始めたときに 1 回だけ削除している
+        expect(deps.clearPending).toHaveBeenCalledTimes(1);
+        expect(deps.clearPending).toHaveBeenCalledWith(7);
+        expect(warn).not.toHaveBeenCalled();
+      }
+    });
+  });
+
+  describe('never asks except from the button', () => {
+    it('startup, onSelectFeed and onRetry do not request, including after a denial and when pending is unmet', async () => {
+      const deps = permDeps({
+        hasHostAccess: vi.fn().mockResolvedValue(false),
+        loadPending: vi.fn().mockResolvedValue({ feedUrl: atom.url, origin }),
+      });
+      const { states, actions } = await run(deps);
+      await flush();
+      expect(states.at(-1)).toEqual({ ...needsA, context: ctxB });
+      actions.onSelectFeed(rss.url);
+      await flush();
+      actions.onRetry();
+      await flush();
+      actions.onSelectFeed(atom.url);
+      await flush();
+      expect(states.at(-1)?.kind).toBe('needs-permission');
+      expect(deps.requestHostAccess).not.toHaveBeenCalled();
+      expect(deps.savePending).not.toHaveBeenCalled();
+    });
+
+    it('a same-origin network failure without access also waits for the button', async () => {
+      const deps = permDeps({
+        getActiveTab: vi.fn().mockResolvedValue({ id: 7, url: 'https://example.com/post' }),
+        fetchFeed: vi.fn().mockResolvedValue({ kind: 'network' }),
+        hasHostAccess: vi.fn().mockResolvedValue(false),
+        requestHostAccess: vi.fn().mockResolvedValue(true),
+      });
+      const { states, actions } = await run(deps);
+      await flush();
+      expect(states.at(-1)).toEqual(needsA);
+      expect(deps.requestHostAccess).not.toHaveBeenCalled();
+      actions.onRequestPermission();
+      expect(deps.requestHostAccess).toHaveBeenCalledWith(origin);
+      expect(deps.savePending).toHaveBeenCalledWith(7, { feedUrl: rss.url, origin });
+      await flush();
+    });
+  });
+
+  describe('resuming after the popup was reopened', () => {
+    const pendingB: PendingRequest = { feedUrl: atom.url, origin };
+
+    it('pending feed is selected, access granted -> fetches it directly, then clears pending', async () => {
+      const deps = permDeps({
+        loadPending: vi.fn().mockResolvedValue(pendingB),
+        hasHostAccess: vi.fn().mockResolvedValue(true),
+      });
+      const { states } = await run(deps);
+      await flush();
+      expect(deps.loadPending).toHaveBeenCalledWith(7);
+      expect(states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+      expect(states[0]).toEqual({ kind: 'loading', context: ctxB });
+      expect(states[1]).toMatchObject({ kind: 'ready', context: ctxB });
+      expect(deps.hasHostAccess).toHaveBeenCalledWith(origin);
+      expect((deps.fetchFeed as ReturnType<typeof vi.fn>).mock.calls).toEqual([[atom.url]]);
+      expect(deps.clearPending).toHaveBeenCalledTimes(1);
+      expect(deps.clearPending).toHaveBeenCalledWith(7);
+      expect(deps.requestHostAccess).not.toHaveBeenCalled();
+      expect(deps.savePending).not.toHaveBeenCalled();
+    });
+
+    it('pending feed is selected, access not granted -> needs-permission (not denied), pending cleared', async () => {
+      const deps = permDeps({
+        loadPending: vi.fn().mockResolvedValue(pendingB),
+        hasHostAccess: vi.fn().mockResolvedValue(false),
+      });
+      const { states } = await run(deps);
+      await flush();
+      expect(states).toEqual([
+        { kind: 'loading', context: ctxB },
+        { kind: 'needs-permission', context: ctxB, origin, denied: false },
+      ]);
+      expect(deps.fetchFeed).not.toHaveBeenCalled();
+      expect(deps.clearPending).toHaveBeenCalledTimes(1);
+      expect(deps.clearPending).toHaveBeenCalledWith(7);
+      expect(deps.requestHostAccess).not.toHaveBeenCalled();
+    });
+
+    it('pending feed not among the detected feeds -> first feed, stale pending cleared', async () => {
+      const deps = permDeps({
+        loadPending: vi.fn().mockResolvedValue({ feedUrl: 'https://example.com/gone.xml', origin }),
+        hasHostAccess: vi.fn().mockResolvedValue(true),
+      });
+      const { states } = await run(deps);
+      await flush();
+      expect(states[0]).toEqual({ kind: 'loading', context: ctxAB });
+      expect(states[1]).toMatchObject({ kind: 'ready', context: ctxAB });
+      expect((deps.fetchFeed as ReturnType<typeof vi.fn>).mock.calls).toEqual([[rss.url]]);
+      expect(deps.clearPending).toHaveBeenCalledWith(7);
+    });
+
+    it('no pending -> first feed, clearPending is not called', async () => {
+      const deps = permDeps({ hasHostAccess: vi.fn().mockResolvedValue(true) });
+      const { states } = await run(deps);
+      await flush();
+      expect(deps.loadPending).toHaveBeenCalledWith(7);
+      expect(states[0]).toEqual({ kind: 'loading', context: ctxAB });
+      expect(deps.clearPending).not.toHaveBeenCalled();
+    });
+
+    it('same-origin pending feed: no host-access check, fetches directly', async () => {
+      const deps = permDeps({
+        getActiveTab: vi.fn().mockResolvedValue({ id: 7, url: 'https://example.com/post' }),
+        loadPending: vi.fn().mockResolvedValue(pendingB),
+        hasHostAccess: vi.fn().mockResolvedValue(false),
+      });
+      const { states } = await run(deps);
+      await flush();
+      expect(deps.hasHostAccess).not.toHaveBeenCalled();
+      expect(states[1]).toMatchObject({ kind: 'ready', context: ctxB });
+      expect(deps.clearPending).toHaveBeenCalledWith(7);
+    });
+
+    it.each([
+      ['rejects', () => vi.fn().mockRejectedValue(new Error('l'))],
+      [
+        'throws synchronously',
+        () =>
+          vi.fn().mockImplementation(() => {
+            throw new Error('l');
+          }),
+      ],
+    ])('loadPending %s -> first feed, one warning, no pending to clear', async (_n, make) => {
+      const deps = permDeps({
+        loadPending: make() as ControllerDeps['loadPending'],
+        hasHostAccess: vi.fn().mockResolvedValue(true),
+      });
+      const { states } = await run(deps);
+      await flush();
+      expect(states[0]).toEqual({ kind: 'loading', context: ctxAB });
+      expect(states[1]?.kind).toBe('ready');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith('feed-mode: unexpected error', {
+        kind: 'unexpected',
+        url: 'https://blog.example/post',
+        error: expect.any(Error),
+      });
+      expect(deps.clearPending).not.toHaveBeenCalled();
+    });
+
+    it('a stale startup (restarted via retry) discards its late loadPending result', async () => {
+      const late = deferred<PendingRequest | null>();
+      const deps = permDeps({
+        getActiveTab: vi.fn().mockRejectedValueOnce(new Error('first')).mockResolvedValue(blogTab),
+        loadPending: vi.fn().mockReturnValueOnce(late.promise).mockResolvedValue(null),
+        hasHostAccess: vi.fn().mockResolvedValue(true),
+      });
+      const { states, actions } = await run(deps);
+      actions.onRetry(); // 2 回目の起動: loadPending が止まる
+      await flush();
+      actions.onRetry(); // 3 回目の起動
+      await flush();
+      const before = states.length;
+      late.resolve(pendingB);
+      await flush();
+      expect(states).toHaveLength(before);
+      expect(states.map((s) => s.kind)).toEqual([
+        'fetch-failed',
+        'loading',
+        'loading',
+        'loading',
+        'ready',
+      ]);
+      expect(states.at(-1)).toMatchObject({ context: ctxAB });
+      expect(deps.fetchFeed).toHaveBeenCalledTimes(1);
+      expect(deps.clearPending).not.toHaveBeenCalled();
     });
   });
 });

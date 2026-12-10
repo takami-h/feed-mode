@@ -1,6 +1,11 @@
 import type { detectFeeds } from '../chrome/detect-feeds';
 import type { hasHostAccess, requestHostAccess } from '../chrome/host-access';
-import type { clearPending, loadPending, savePending } from '../chrome/pending-store';
+import type {
+  clearPending,
+  loadPending,
+  PendingRequest,
+  savePending,
+} from '../chrome/pending-store';
 import type { getActiveTab, openInNewTab, OpenTabOptions } from '../chrome/tabs';
 import { parseFeed } from '../feed/parse-feed';
 import { selectLatest } from '../feed/select-latest';
@@ -69,6 +74,13 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
   let tabOrigin: string | null = null;
   // 選択中のフィードの文脈。フィードを選ぶ前（null）は、再試行で起動からやり直す
   let current: FeedContext | null = null;
+  let tabId: number | null = null;
+  // 許可待ちを表示中の文脈。許可ボタンはこれがあるときだけ働く（押した時点で null にして二重押しを無視する）
+  let awaiting: { readonly context: FeedContext; readonly origin: string } | null = null;
+  // 許可要求中の状態を保存した（または読み出した）かどうか。取得の開始時に削除する
+  let hasPending = false;
+  // pending への操作は、この順序でつなぐ（保存の完了前に削除が追い越さないように）
+  let pendingOps: Promise<void> = Promise.resolve();
 
   const emit = (state: PopupState): void => {
     onState(state, actions);
@@ -82,6 +94,30 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
     status === undefined
       ? { kind: 'fetch-failed', context, reason }
       : { kind: 'fetch-failed', context, reason, status };
+
+  // 例外は握りつぶして警告にする。許可の流れそのものは止めない
+  const guarded = (url: string | null, op: () => Promise<void>): Promise<void> => {
+    const onError = (error: unknown): void => {
+      console.warn('feed-mode: unexpected error', { kind: 'unexpected', url, error });
+    };
+    try {
+      return Promise.resolve(op()).catch(onError);
+    } catch (error) {
+      onError(error);
+      return Promise.resolve();
+    }
+  };
+
+  const clearPendingState = (): void => {
+    if (!hasPending || tabId === null) {
+      return;
+    }
+    hasPending = false;
+    const id = tabId;
+    pendingOps = pendingOps.then(() =>
+      guarded(current?.selected.url ?? failureUrl, () => deps.clearPending(id)),
+    );
+  };
 
   // 古い結果なら、状態の通知も警告も出さずに捨てる
   const runFetch = async (context: FeedContext, gen: number): Promise<void> => {
@@ -104,6 +140,7 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
           return;
         }
         if (!granted) {
+          awaiting = { context, origin: feedOrigin };
           emit(needsPermission);
           return;
         }
@@ -149,6 +186,7 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
               return;
             }
             if (!granted) {
+              awaiting = { context, origin: feedOrigin };
               emit(needsPermission);
               return;
             }
@@ -170,11 +208,15 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
   // 取得の入口。結果は待たない（runFetch はすべての経路で例外を捕まえる）
   const beginFetch = (context: FeedContext): void => {
     generation += 1;
+    awaiting = null;
+    // 取得を始めた時点で、許可要求中の状態は役目を終える（未許可で許可待ちに戻る場合も同じ）
+    clearPendingState();
     void runFetch(context, generation);
   };
 
   const startup = async (): Promise<void> => {
     generation += 1;
+    const startGen = generation;
     try {
       const tab = await deps.getActiveTab();
       if (tab === null || tab.url === null || !isHttpUrl(tab.url)) {
@@ -183,6 +225,7 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
       }
       failureUrl = tab.url;
       tabOrigin = new URL(tab.url).origin;
+      tabId = tab.id;
       const detected = await deps.detectFeeds(tab.id);
       if (detected.kind === 'unavailable') {
         emit({ kind: 'unavailable' });
@@ -193,8 +236,23 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
         emit({ kind: 'no-feeds' });
         return;
       }
-      failureUrl = selected.url;
-      const context: FeedContext = { feeds: detected.feeds, selected };
+      // 許可ダイアログで popup が閉じた後の再開。検出結果にあるフィードだけを選ぶ
+      let pending: PendingRequest | null = null;
+      const id = tab.id;
+      await guarded(failureUrl, async () => {
+        pending = await deps.loadPending(id);
+      });
+      if (startGen !== generation) {
+        return;
+      }
+      let chosen: FeedLink = selected;
+      if (pending !== null) {
+        hasPending = true;
+        const pendingFeedUrl = (pending as PendingRequest).feedUrl;
+        chosen = detected.feeds.find((f) => f.url === pendingFeedUrl) ?? selected;
+      }
+      failureUrl = chosen.url;
+      const context: FeedContext = { feeds: detected.feeds, selected: chosen };
       current = context;
       emit({ kind: 'loading', context });
       beginFetch(context);
@@ -203,6 +261,16 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
       emit({ kind: 'fetch-failed', context: null, reason: 'network' });
     }
   };
+
+  const needsPermissionOf = (target: {
+    readonly context: FeedContext;
+    readonly origin: string;
+  }): Extract<PopupState, { kind: 'needs-permission' }> => ({
+    kind: 'needs-permission',
+    context: target.context,
+    origin: target.origin,
+    denied: false,
+  });
 
   const refetch = (context: FeedContext): void => {
     current = context;
@@ -218,7 +286,41 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
       }
       refetch({ feeds: current.feeds, selected: feed });
     },
-    onRequestPermission() {},
+    onRequestPermission() {
+      const target = awaiting;
+      const id = tabId;
+      if (target === null || id === null) {
+        return;
+      }
+      awaiting = null;
+      generation += 1;
+      const gen = generation;
+      const feedUrl = target.context.selected.url;
+      // ユーザー操作の中で、最初に同期的に呼ぶ（await を挟まない）。ダイアログで popup が閉じることがあるので、
+      // 保存も同じ同期処理の中で始める。保存の完了は待たない
+      let request: Promise<boolean>;
+      try {
+        request = Promise.resolve(deps.requestHostAccess(target.origin));
+      } catch {
+        request = Promise.resolve(false);
+      }
+      hasPending = true;
+      pendingOps = guarded(feedUrl, () => deps.savePending(id, { feedUrl, origin: target.origin }));
+      void request
+        .catch(() => false)
+        .then((granted) => {
+          if (gen !== generation) {
+            return;
+          }
+          if (granted === true) {
+            refetch(target.context);
+            return;
+          }
+          clearPendingState();
+          awaiting = target;
+          emit({ ...needsPermissionOf(target), denied: true });
+        });
+    },
     onRetry() {
       if (current === null) {
         // フィードを選ぶ前に失敗した場合は、起動からやり直す
