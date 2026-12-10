@@ -133,7 +133,7 @@
   - 完了条件: 統合テストで、許可の要求が最初の await より前に呼ばれること、許可と拒否、開き直したときの再開（許可済みと未許可）、検出結果にないフィードの扱い、状態の削除、ボタン操作以外では許可を要求しないことが確認できる
   - _Requirements: 3.4, 3.6, 3.7, 3.8, 3.9, 6.3_
 
-- [ ] 5.4 popup の状態を画面に描画する
+- [x] 5.4 popup の状態を画面に描画する
   - 表示する文言を日本語の定数にまとめる
   - フィードが 2 つ以上のときだけフィードの選択肢を表示し、ラベルはタイトル、なければ URL にする
   - 状態メッセージは 1 つの status 領域に表示し、許可、もう一度許可、再試行のボタンや、転送時のフィード URL のリンクを置く。読み込み中は値のない progress 要素で示す
@@ -197,4 +197,6 @@
 - 5.2 の補足: 古い結果の破棄は、`beginFetch` ごとの世代番号と、各 await の後ろの `isStale()` で行う（`hasHostAccess` の後ろ 2 か所は、再レビューでテストを追加済み。catch 内の `isStale()` のテストはない）。`onSelectFeed(url)` は `context.feeds` から探し、未知の URL と context が null のときは無視する。`onRetry` は、context があれば `loading` → 再取得、null なら `{ loading, context: null }` を出して起動からやり直す。`onRequestPermission` はまだ空（5.3）。5.3 では、`needs-permission` から別のフィードを選んだときの扱いは `onSelectFeed` の既存の動作（loading → 許可の再確認）のまま。`onState` と `console.warn` が catch の中で例外を投げた場合は保護していない（描画コールバックは信頼するコードとして扱う）。5.1 のテストは、既定の `fetchFeed` モックを「解決しない Promise」に、記事を開くテストは「`fetchFeed` の呼び出しが起動時の 1 回だけ」に変えている
 - **5.3 の結果と 5.4 / 6.x への引き継ぎ**: `actions.onRequestPermission()` が、`awaiting`（いま許可待ちの状態が表示されているとき）だけ動く（2 回目のクリックは無視）。`requestHostAccess(origin)` を最初に、続けて `savePending(tabId, { feedUrl, origin })` を、どちらも await なしで同期的に呼ぶ。許可されたら `loading` → 取得、拒否や例外なら pending を消して `needs-permission { denied: true }`。pending は、取得を開始した時点と拒否のときに消す（保存の途中の書き込みを追い越さないよう、削除は保存の後ろに連ねる）。起動時は、検出の後で `loadPending(tab.id)` し、pending のフィードが検出結果にあればそれを選び、なければ最初のフィードを選ぶ。許可済みなら取得、未許可なら `needs-permission { denied: false }`（開き直したあとは、拒否と、ダイアログを閉じただけを区別できないため）
 - **5.4 への注意（重要）**: 許可ボタンのクリックのリスナーから `actions.onRequestPermission()` を**直接**呼ぶこと。await や setTimeout、Promise の `then` を前に挟むと、ユーザー操作の扱いが失われて許可ダイアログが出ない。**6.2（実機確認）への注意**: 許可された直後に、別オリジンのフィードでは `hasHostAccess` を再確認してから取得する（`contains` が許可の直後に true を返すかは、実機で確認する。false が返るなら、許可後は再確認を省いて直接取得する変更が必要）
+- **5.4 の結果と 6.1 / 5.5 への引き継ぎ**: `render(root, state, actions)`（`src/popup/render.ts`）は DOM API と textContent だけで描画し、`root.replaceChildren` で置き換える（要素は `root.ownerDocument` から作る）。文言は `MESSAGES` にまとめてある。フィードの選択肢は 2 件以上のときだけ（`<label for>` と `<select id="feed-select">`）。メッセージ状態では `role="status"` の領域が 1 つ（`ready` では出さない）。読み込み中の値のない `<progress>` は、設計どおり status 領域の外に置く。再試行ボタンは `fetch-failed` のみ。http(s) 以外の URL はリンクにせず `<span>` にする。クリックは、通常・Shift・Alt が前面、Cmd/Ctrl と中クリック（`auxclick` の button 1）が背面。Enter キーはネイティブの click で前面、Ctrl+Enter は背面。許可ボタンは、クリックのリスナーから `actions.onRequestPermission()` を直接呼ぶ。フォーカスの復元はしない
+- **確認事項（強い提案、レビューで未解決）: ライブリージョンの持続性**: `render` は毎回 `replaceChildren` するため、`role="status"` の要素が毎回新しく作られる。多くのスクリーンリーダーは、すでに文字が入った状態で新しく挿入されたライブリージョンを読み上げない。設計は「status 領域は 1 つ」としか書いておらず、永続を要求していないので 5.4 では通したが、6.1 でエントリスクリプトを結線するときか、`/kiro-validate-impl` のときに、永続する空の status コンテナ（popup.html か最初に 1 回作る）を用意して、中身だけを入れ替える形にするのが望ましい（テストでは、2 回の描画で同じノードであることを確かめる）。5.5 のスタイルは、`select`、`ol`、`button` に使える。`<select>` の id は固定の `feed-select`（1 つの文書に 2 つ描画しない前提）
 
