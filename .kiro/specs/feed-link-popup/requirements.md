@@ -63,7 +63,7 @@ Feed Link Popup は、ユーザーが閲覧中のページで宣言されてい�
 2. While フィードの取得中である, the Feed Link Popup shall 読み込み中であることを表示する
 3. While フィードのサイトへのアクセスがすでに許可されている, the Feed Link Popup shall 許可を求めずにフィードを取得する
 4. If フィードのサイトが現在のページのサイトと異なり、そのサイトへのアクセスがまだ許可されていない, then the Feed Link Popup shall アクセス許可が必要であることを対象のサイト名とともに表示し、許可を求めるボタンを表示する
-5. If アクセス権がないことが原因でフィードの取得に失敗する（フィードが現在のページと同じサイトにある場合や、リダイレクト先が別のサイトである場合を含む）, then the Feed Link Popup shall 4 と同じ方法で、アクセスできなかったサイトへの許可が必要であることを表示する
+5. If フィードが現在のページと同じサイトにあるにもかかわらず、そのサイトへのアクセス権がないことが原因でフィードの取得に失敗する, then the Feed Link Popup shall 4 と同じ方法で、そのサイトへのアクセス許可が必要であることを表示する
 6. When ユーザーが許可を求めるボタンを押す, the Feed Link Popup shall そのフィードのサイトだけを対象に、ブラウザのアクセス許可ダイアログを表示する
 7. When ユーザーがアクセスを許可する, the Feed Link Popup shall フィードの取得を再開し、記事一覧を表示する
 8. If ユーザーがアクセスを拒否する, then the Feed Link Popup shall 許可されなかったため一覧を表示できないことを表示し、もう一度許可を求めるボタンを表示する
@@ -71,6 +71,7 @@ Feed Link Popup は、ユーザーが閲覧中のページで宣言されてい�
 10. If フィードの取得が開始から 10 秒以内に完了しない, then the Feed Link Popup shall 取得を中止し、取得に失敗したことと再試行ボタンを表示する
 11. If ネットワークエラーまたはサーバーのエラー応答によってフィードの取得に失敗する, then the Feed Link Popup shall 取得に失敗したことと再試行ボタンを表示する
 12. When ユーザーが再試行ボタンを押す, the Feed Link Popup shall 同じフィードの取得をやり直す
+13. If フィードの URL が、アクセスが許可されていない別のサイトへリダイレクトされて取得に失敗する, then the Feed Link Popup shall フィードが別のサイトへ転送されたため取得できなかったことを表示し、フィードの URL を新しいタブで開くリンクを表示する。このとき、アクセス許可は求めない
 
 ### Requirement 4: フィードの解析と記事一覧の表示
 **Objective:** As a 閲覧中のユーザー, I want そのサイトの新しい記事を新しい順に少数だけ見たい, so that 最近の記事をすばやく把握できる
@@ -98,6 +99,7 @@ Feed Link Popup は、ユーザーが閲覧中のページで宣言されてい�
 1. When ユーザーが一覧の記事をクリックする, the Feed Link Popup shall その記事の URL を新しいタブで開く
 2. When ユーザーがキーボードで一覧の記事にフォーカスし Enter キーを押す, the Feed Link Popup shall その記事の URL を新しいタブで開く
 3. When 記事を新しいタブで開く, the Feed Link Popup shall 元のタブのページを移動させない
+4. When ユーザーが Cmd キーまたは Ctrl キーを押しながら一覧の記事をクリックするか、記事を中クリックする, the Feed Link Popup shall その記事の URL を背面の新しいタブで開き、ポップアップを開いたままにする
 
 ### Requirement 6: プライバシーと権限の最小化
 **Objective:** As a 拡張機能をインストールするユーザー, I want 拡張機能が必要最小限のアクセスしかせず、閲覧の記録を残さないでほしい, so that 安心して導入できる
