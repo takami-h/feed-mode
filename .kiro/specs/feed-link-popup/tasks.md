@@ -35,7 +35,7 @@
   - _Boundary: DecodeFeed_
   - _Requirements: 4.2_
 
-- [ ] 3.2 (P) フィードの日付文字列を日時に変換する
+- [x] 3.2 (P) フィードの日付文字列を日時に変換する
   - RFC 822、RFC 3339、W3CDTF の日付を解釈する
   - 標準の解釈で失敗した場合は、JST、KST、CET、CEST、BST、IST、AEST、AEDT を数値のオフセットに置き換えて再試行する
   - 解釈できない文字列と空文字は「日時なし」とする
@@ -173,3 +173,6 @@
 - Vite 8 の設定: `build.rolldownOptions.input = { 'popup/popup': 'popup/popup.html' }`、`base: './'`（ないと HTML が絶対パス `/assets/...` を参照して拡張機能で読み込めない）、`modulePreload.polyfill: false`。popup ページは `dist/popup/popup.html` に出力され、manifest の `default_popup` と一致している
 - **3.1 の仕様上の判断**: Content-Type の charset が未知のラベルのときは、XML 宣言を見ずに UTF-8 にフォールバックする（設計の記述どおり）。宣言を見る方がよいとわかったら、`decode-feed.ts` の判定の連鎖を 1 か所変えるだけで済む
 - テストからフィクスチャを読むときは、`import.meta.url` が jsdom 環境では `file:` URL にならないため、`process.cwd()` 起点（リポジトリのルートで実行する前提）のパスを使う
+- **3.2 の既知の制限（要件 4.8 の範囲内で「日時なし」になる）**: V8 の `Date.parse` は `hello 12` のような文字列まで日付として通すため、`parseFeedDate` は `looksLikeDate` というガードで弾いている。その副作用で、標準外の `YYYY-MM-DD HH:mm:ss`、`YYYY-MM-DD HH:mm:ss +0900`、`YYYY/MM/DD` は日時なしになる（素の V8 は読める）。日本のサイトで実際に使われていて困る場合は、`ISO_SHAPE` を `/^\d{4}(?:[-/]\d{1,2}){0,2}(?:$|[T\s])/` に広げ、テストを足す。ほかに、`MONTH_NAME` が月名で始まる任意の単語（`Marathon`）に反応する、存在しない日付（`30 Feb`）は V8 が繰り上げる、という既知の癖がある
+- 日付に時刻帯がない文字列はローカル時刻、日付だけの ISO は UTC の 0 時として解釈する（テストの時刻帯は Asia/Tokyo に固定）
+
