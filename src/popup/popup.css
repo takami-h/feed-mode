@@ -124,6 +124,12 @@ time {
   color: var(--fm-text);
 }
 
+/* 中身が空の status 領域は枠を出さない（display: none にすると支援技術から外れるため、表示は消さない） */
+[role='status']:empty {
+  padding: 0;
+  border: 0;
+}
+
 button {
   min-height: 32px;
   padding: 4px 14px;

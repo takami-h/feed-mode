@@ -209,7 +209,7 @@ describe('状態ごとの描画', () => {
     expect(actions.onRetry).not.toHaveBeenCalled();
   });
 
-  it('どのメッセージ状態でも status 領域は 1 つだけ。ready では出さない', () => {
+  it('どの状態でも status 領域は 1 つだけ。ready では空のまま残す', () => {
     const states: PopupState[] = [
       { kind: 'loading', context: multi },
       { kind: 'unavailable' },
@@ -225,7 +225,8 @@ describe('状態ごとの描画', () => {
       expect(statuses()).toHaveLength(1);
     }
     render(root, { kind: 'ready', context: multi, items: [] }, actions);
-    expect(statuses()).toHaveLength(0);
+    expect(statuses()).toHaveLength(1);
+    expect(status().childNodes).toHaveLength(0);
   });
 });
 
@@ -495,5 +496,111 @@ describe('再描画', () => {
     render(otherRoot, { kind: 'unavailable' }, actions);
     expect(otherRoot.querySelector('[role="status"]')?.ownerDocument).toBe(other);
     expect(otherRoot.textContent).toBe('このページでは使用できません');
+  });
+});
+
+describe('永続的な status 領域', () => {
+  const sequence: PopupState[] = [
+    { kind: 'loading', context: multi },
+    { kind: 'fetch-failed', context: multi, reason: 'timeout' },
+    { kind: 'loading', context: multi },
+    { kind: 'ready', context: multi, items: [item('A', 'https://example.com/a', null)] },
+    { kind: 'no-feeds' },
+  ];
+
+  it('何度描画しても同じノードが 1 つだけ存在する', () => {
+    render(root, sequence[0] as PopupState, actions);
+    const first = status();
+    for (const state of sequence) {
+      render(root, state, actions);
+      expect(statuses()).toHaveLength(1);
+      expect(status()).toBe(first);
+      expect(first.parentNode).toBe(root);
+    }
+  });
+
+  it('status ノードは root から外されも再挿入もされない', () => {
+    render(root, sequence[0] as PopupState, actions);
+    const node = status();
+    const observer = new MutationObserver(() => undefined);
+    observer.observe(root, { childList: true });
+    for (const state of sequence) {
+      render(root, state, actions);
+      const records = observer.takeRecords();
+      for (const record of records) {
+        expect(Array.from(record.removedNodes)).not.toContain(node);
+        expect(Array.from(record.addedNodes)).not.toContain(node);
+      }
+    }
+    observer.disconnect();
+  });
+
+  it('ready: 空の status の後ろに ol が続く', () => {
+    render(
+      root,
+      { kind: 'ready', context: single, items: [item('A', 'https://example.com/a', null)] },
+      actions,
+    );
+    expect(status().childNodes).toHaveLength(0);
+    expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'OL']);
+    expect(root.children[0]).toBe(status());
+  });
+
+  it('DOM の順序: セレクタ → status → progress / ol', () => {
+    render(root, { kind: 'loading', context: multi }, actions);
+    expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'DIV', 'PROGRESS']);
+    expect(root.children[1]).toBe(status());
+    expect(root.children[0]?.querySelector('select')).not.toBeNull();
+    render(root, { kind: 'ready', context: multi, items: [] }, actions);
+    expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'DIV', 'OL']);
+    expect(root.children[1]).toBe(status());
+    render(root, { kind: 'loading', context: single }, actions);
+    expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'PROGRESS']);
+    expect(root.children[0]).toBe(status());
+  });
+
+  it('message 状態から ready へ変えると、古い文言やボタンが残らない', () => {
+    render(root, { kind: 'fetch-failed', context: single, reason: 'timeout' }, actions);
+    expect(buttons()).toHaveLength(1);
+    render(root, { kind: 'ready', context: single, items: [] }, actions);
+    expect(status().childNodes).toHaveLength(0);
+    expect(status().textContent).toBe('');
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it('needs-permission から fetch-failed へ変えると、許可ボタンが消え再試行が働く', () => {
+    render(
+      root,
+      { kind: 'needs-permission', context: single, origin: 'https://x.example', denied: false },
+      actions,
+    );
+    render(root, { kind: 'fetch-failed', context: single, reason: 'network' }, actions);
+    expect(buttons()).toHaveLength(1);
+    expect(buttons()[0]?.textContent).toBe(MESSAGES.retry);
+    expect(status().textContent).not.toContain('アクセス許可');
+    buttons()[0]?.click();
+    expect(actions.onRetry).toHaveBeenCalledTimes(1);
+    expect(actions.onRequestPermission).not.toHaveBeenCalled();
+  });
+
+  it('root が外部から空にされても、次の描画で同じ status ノードを再接続する', () => {
+    render(root, { kind: 'loading', context: single }, actions);
+    const node = status();
+    root.replaceChildren();
+    render(root, { kind: 'no-feeds' }, actions);
+    expect(statuses()).toHaveLength(1);
+    expect(status()).toBe(node);
+    expect(node.textContent).toBe(MESSAGES.noFeeds);
+    expect(root.children).toHaveLength(1);
+  });
+
+  it('別の root には別の status 領域ができる', () => {
+    render(root, { kind: 'unavailable' }, actions);
+    const otherRoot = document.createElement('div');
+    document.body.append(otherRoot);
+    render(otherRoot, { kind: 'unavailable' }, actions);
+    expect(otherRoot.querySelector('[role="status"]')).not.toBe(status());
+    expect(otherRoot.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(statuses()).toHaveLength(1);
   });
 });

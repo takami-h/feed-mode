@@ -112,13 +112,30 @@ function createFeedSelector(
   return wrapper;
 }
 
-/** 単一の status 領域。メッセージと、必要に応じてボタンやリンクを置く */
-function createStatus(doc: Document, message: string, ...extras: HTMLElement[]): HTMLElement {
-  const region = doc.createElement('div');
-  region.setAttribute('role', 'status');
+/** 描画の結果。status 領域の中身と、領域の外（後ろ）に置くノードに分ける */
+interface Body {
+  readonly status: HTMLElement[];
+  readonly after: HTMLElement[];
+}
+
+/** status 領域の中身。メッセージと、必要に応じてボタンやリンクを置く */
+function statusContent(doc: Document, message: string, ...extras: HTMLElement[]): Body {
   const text = doc.createElement('p');
   text.textContent = message;
-  region.append(text, ...extras);
+  return { status: [text, ...extras], after: [] };
+}
+
+/** root ごとに 1 つだけ持つ status 領域。ライブリージョンは DOM に残り続けないと読み上げられにくいため、使い回す */
+const statusRegions = new WeakMap<HTMLElement, HTMLElement>();
+
+function statusRegionOf(root: HTMLElement): HTMLElement {
+  const cached = statusRegions.get(root);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const region = root.ownerDocument.createElement('div');
+  region.setAttribute('role', 'status');
+  statusRegions.set(root, region);
   return region;
 }
 
@@ -145,7 +162,7 @@ function contextOf(state: PopupState): FeedContext | null {
   }
 }
 
-function createBody(doc: Document, state: PopupState, actions: PopupActions): HTMLElement[] {
+function createBody(doc: Document, state: PopupState, actions: PopupActions): Body {
   const retry = (): HTMLButtonElement =>
     createButton(doc, MESSAGES.retry, () => {
       actions.onRetry();
@@ -154,16 +171,16 @@ function createBody(doc: Document, state: PopupState, actions: PopupActions): HT
     case 'loading': {
       // 値を持たない（不定の）progress。ライブリージョンの外に置き、読み上げさせない
       const progress = doc.createElement('progress');
-      return [createStatus(doc, MESSAGES.loading), progress];
+      return { ...statusContent(doc, MESSAGES.loading), after: [progress] };
     }
     case 'unavailable':
-      return [createStatus(doc, MESSAGES.unavailable)];
+      return statusContent(doc, MESSAGES.unavailable);
     case 'no-feeds':
-      return [createStatus(doc, MESSAGES.noFeeds)];
+      return statusContent(doc, MESSAGES.noFeeds);
     case 'empty':
-      return [createStatus(doc, MESSAGES.empty)];
+      return statusContent(doc, MESSAGES.empty);
     case 'parse-failed':
-      return [createStatus(doc, MESSAGES.parseFailed)];
+      return statusContent(doc, MESSAGES.parseFailed);
     case 'fetch-failed': {
       const message =
         state.reason === 'timeout'
@@ -171,16 +188,14 @@ function createBody(doc: Document, state: PopupState, actions: PopupActions): HT
           : state.reason === 'network'
             ? MESSAGES.fetchFailedNetwork
             : MESSAGES.fetchFailedHttp(state.status);
-      return [createStatus(doc, message, retry())];
+      return statusContent(doc, message, retry());
     }
     case 'redirect-blocked':
-      return [
-        createStatus(
-          doc,
-          MESSAGES.redirectBlocked,
-          createOpenLink(doc, state.context.selected.url, MESSAGES.redirectLink, actions),
-        ),
-      ];
+      return statusContent(
+        doc,
+        MESSAGES.redirectBlocked,
+        createOpenLink(doc, state.context.selected.url, MESSAGES.redirectLink, actions),
+      );
     case 'needs-permission': {
       const message = state.denied
         ? MESSAGES.permissionDenied(state.origin)
@@ -188,29 +203,43 @@ function createBody(doc: Document, state: PopupState, actions: PopupActions): HT
       const button = createButton(doc, state.denied ? MESSAGES.allowAgain : MESSAGES.allow, () => {
         actions.onRequestPermission();
       });
-      return [createStatus(doc, message, button)];
+      return statusContent(doc, message, button);
     }
     case 'ready': {
       const list = doc.createElement('ol');
       for (const item of state.items) {
         list.append(createItem(doc, item, actions));
       }
-      return [list];
+      return { status: [], after: [list] };
     }
   }
 }
 
-/** PopupState を root の中に描画する。前回の内容はすべて置き換える。文字列はすべて textContent で設定する */
+/**
+ * PopupState を root の中に描画する。文字列はすべて textContent で設定する。
+ * status 領域（role="status"）は root ごとに 1 つ作って使い回し、中身だけを入れ替える。
+ * 並びは [フィード選択] → [status 領域] → [progress または記事一覧]
+ */
 export function render(root: HTMLElement, state: PopupState, actions: PopupActions): void {
   const doc = root.ownerDocument;
-  const children: HTMLElement[] = [];
+  const region = statusRegionOf(root);
+  const body = createBody(doc, state, actions);
   const context = contextOf(state);
-  if (context !== null) {
-    const selector = createFeedSelector(doc, context, actions);
-    if (selector !== null) {
-      children.push(selector);
+  const selector = context === null ? null : createFeedSelector(doc, context, actions);
+
+  // status 領域以外の前回の内容を取り除く（領域自体は外さない）
+  for (const child of Array.from(root.childNodes)) {
+    if (child !== region) {
+      child.remove();
     }
   }
-  children.push(...createBody(doc, state, actions));
-  root.replaceChildren(...children);
+  // root が外部から空にされていた場合は、同じ領域を付け直す
+  if (region.parentNode !== root) {
+    root.append(region);
+  }
+  region.replaceChildren(...body.status);
+  if (selector !== null) {
+    region.before(selector);
+  }
+  region.after(...body.after);
 }
