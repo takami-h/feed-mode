@@ -1,0 +1,12 @@
+<rss version="2.0">
+<channel>
+<title>日本語のフィード</title>
+<link>https://example.com/</link>
+<description>テスト用の記事一覧</description>
+<item>
+<title>日本語のタイトル：記事その一</title>
+<link>https://example.com/articles/1</link>
+<pubDate>Mon, 01 Jan 2024 09:00:00 +0900</pubDate>
+</item>
+</channel>
+</rss>

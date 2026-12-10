@@ -27,7 +27,7 @@
   - _Requirements: 3.3, 3.5, 3.9, 3.13_
 
 - [ ] 3. フィードのドメインロジック（純粋関数）
-- [ ] 3.1 (P) フィードのバイト列を正しい文字コードで文字列にデコードする
+- [x] 3.1 (P) フィードのバイト列を正しい文字コードで文字列にデコードする
   - 文字コードを BOM、Content-Type の charset、XML 宣言の encoding、UTF-8 の順に判定する
   - 未知の文字コード名の場合は UTF-8 でデコードし、結果の先頭の BOM と空白を除く
   - Shift_JIS と EUC-JP のフィクスチャを用意する
@@ -171,4 +171,5 @@
 - **1.2 は実機確認待ち（チェックは未）**: コード、レビュー、静的検証（build、テスト、lint、型チェック、dist の参照パス）は完了。完了条件の「Chrome にパッケージ化せずに dist を読み込むと、エラーなく popup が開いて見出しが表示され、インストール時に全サイトへのアクセスの警告が出ない」は、エージェントが実行できない。タスク 2 のスパイクで dist を Chrome に読み込むときに、あわせて確認してからチェックを付ける
 - `src/popup/main.ts` と `src/popup/popup.css` は 1.2 のプレースホルダー。Vite が空のエントリ JS / CSS をビルド後の HTML から削除するため、`main.ts` は `dataset.popupReady` を設定する 1 行、`popup.css` は `color-scheme` の 1 行にしてある。5.x で実装に置き換える（置き換えたあとも、ビルド後の HTML に `<script>` と `<link>` が残ることを確認する）
 - Vite 8 の設定: `build.rolldownOptions.input = { 'popup/popup': 'popup/popup.html' }`、`base: './'`（ないと HTML が絶対パス `/assets/...` を参照して拡張機能で読み込めない）、`modulePreload.polyfill: false`。popup ページは `dist/popup/popup.html` に出力され、manifest の `default_popup` と一致している
-
+- **3.1 の仕様上の判断**: Content-Type の charset が未知のラベルのときは、XML 宣言を見ずに UTF-8 にフォールバックする（設計の記述どおり）。宣言を見る方がよいとわかったら、`decode-feed.ts` の判定の連鎖を 1 か所変えるだけで済む
+- テストからフィクスチャを読むときは、`import.meta.url` が jsdom 環境では `file:` URL にならないため、`process.cwd()` 起点（リポジトリのルートで実行する前提）のパスを使う

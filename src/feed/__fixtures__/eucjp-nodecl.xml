@@ -1,0 +1,11 @@
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>日本語のフィード</title>
+<id>https://example.com/</id>
+<updated>2024-01-01T09:00:00+09:00</updated>
+<entry>
+<title>日本語のタイトル：記事その一</title>
+<link href="https://example.com/articles/1"/>
+<id>https://example.com/articles/1</id>
+<updated>2024-01-01T09:00:00+09:00</updated>
+</entry>
+</feed>
