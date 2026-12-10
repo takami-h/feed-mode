@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FeedLink } from '../feed/types';
+import type { FeedItem, FeedLink } from '../feed/types';
+import type { FetchFeedResult } from '../net/fetch-feed';
 import {
   startController,
   type ControllerDeps,
@@ -19,7 +20,8 @@ function makeDeps(overrides: Partial<ControllerDeps> = {}): ControllerDeps {
     loadPending: vi.fn(),
     savePending: vi.fn(),
     clearPending: vi.fn(),
-    fetchFeed: vi.fn(),
+    // 5.1 のテストは起動までを見る。取得は終わらない Promise にして、状態が loading のままにする
+    fetchFeed: vi.fn().mockReturnValue(new Promise(() => {})),
     openInNewTab: vi.fn().mockResolvedValue(undefined),
     createParser: vi.fn(),
     ...overrides,
@@ -114,7 +116,8 @@ describe('startController: open article', () => {
       actions.onOpenItem('https://example.com/post/1', { background });
       expect(deps.openInNewTab).toHaveBeenCalledTimes(1);
       expect(deps.openInNewTab).toHaveBeenCalledWith('https://example.com/post/1', { background });
-      expect(deps.fetchFeed).not.toHaveBeenCalled();
+      // 起動時の取得の 1 回だけ。記事を開いても取得し直さない
+      expect(deps.fetchFeed).toHaveBeenCalledTimes(1);
       expect(deps.requestHostAccess).not.toHaveBeenCalled();
     },
   );
@@ -147,6 +150,500 @@ describe('startController: unexpected exceptions', () => {
       kind: 'unexpected',
       url: 'https://example.com/post',
       error,
+    });
+  });
+});
+
+// ---- 5.2: 取得、状態の決定、切り替え、再試行 ----
+
+function item(n: number): string {
+  const day = String(n).padStart(2, '0');
+  return `<item><title>T${n}</title><link>https://example.com/p/${n}</link><pubDate>2024-01-${day}T00:00:00Z</pubDate></item>`;
+}
+
+function rssXml(count: number): string {
+  const items = Array.from({ length: count }, (_v, i) => item(i + 1)).join('');
+  return `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>${items}</channel></rss>`;
+}
+
+function ok(text: string, finalUrl = rss.url): FetchFeedResult {
+  return { kind: 'ok', text, finalUrl };
+}
+
+function fetchDeps(
+  result: FetchFeedResult | Promise<FetchFeedResult>,
+  overrides: Partial<ControllerDeps> = {},
+): ControllerDeps {
+  return makeDeps({
+    fetchFeed: vi.fn().mockResolvedValue(result),
+    hasHostAccess: vi.fn().mockResolvedValue(false),
+    createParser: () => new DOMParser(),
+    ...overrides,
+  });
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+const ctxA = { feeds: [rss], selected: rss };
+
+describe('fetch pipeline: success', () => {
+  it('same origin, 12 items -> ready with the 10 newest, newest first', async () => {
+    const deps = fetchDeps(ok(rssXml(12)));
+    const { states } = await run(deps);
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+    const ready = states[1];
+    if (ready?.kind !== 'ready') {
+      throw new Error('not ready');
+    }
+    expect(ready.context).toEqual(ctxA);
+    expect(ready.items.map((i: FeedItem) => i.title)).toEqual([
+      'T12',
+      'T11',
+      'T10',
+      'T9',
+      'T8',
+      'T7',
+      'T6',
+      'T5',
+      'T4',
+      'T3',
+    ]);
+    expect(deps.fetchFeed).toHaveBeenCalledTimes(1);
+    expect(deps.fetchFeed).toHaveBeenCalledWith(rss.url);
+    expect(deps.hasHostAccess).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('parses with the final url of the response', async () => {
+    const xml =
+      '<rss version="2.0"><channel><item><title>R</title><link>/rel</link></item></channel></rss>';
+    const deps = fetchDeps(ok(xml, 'https://example.com/moved/feed.xml'));
+    const { states } = await run(deps);
+    await flush();
+    const last = states[1];
+    if (last?.kind !== 'ready') {
+      throw new Error('not ready');
+    }
+    expect(last.items.map((i: FeedItem) => i.url)).toEqual(['https://example.com/rel']);
+  });
+
+  it('valid feed with zero items -> empty', async () => {
+    const { states } = await run(fetchDeps(ok(rssXml(0))));
+    await flush();
+    expect(states).toEqual([
+      { kind: 'loading', context: ctxA },
+      { kind: 'empty', context: ctxA },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('not a feed -> parse-failed, warned with the feed url', async () => {
+    const { states } = await run(fetchDeps(ok('<html><body>hi</body></html>')));
+    await flush();
+    expect(states).toEqual([
+      { kind: 'loading', context: ctxA },
+      { kind: 'parse-failed', context: ctxA },
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('feed-mode: parse failed', {
+      kind: 'parse-failed',
+      url: rss.url,
+    });
+  });
+
+  it('startController resolves before the fetch finishes', async () => {
+    const d = deferred<FetchFeedResult>();
+    const { states } = await run(fetchDeps(d.promise));
+    expect(states.map((s) => s.kind)).toEqual(['loading']);
+    d.resolve(ok(rssXml(1)));
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+  });
+});
+
+describe('fetch pipeline: failures', () => {
+  it.each([
+    [
+      'timeout',
+      { kind: 'timeout' } as FetchFeedResult,
+      { kind: 'fetch-failed', context: ctxA, reason: 'timeout' },
+      { kind: 'timeout', url: rss.url },
+    ],
+    [
+      'http-error',
+      { kind: 'http-error', status: 503 } as FetchFeedResult,
+      { kind: 'fetch-failed', context: ctxA, reason: 'http', status: 503 },
+      { kind: 'http-error', url: rss.url, status: 503 },
+    ],
+    [
+      'redirect-blocked',
+      { kind: 'redirect-blocked' } as FetchFeedResult,
+      { kind: 'redirect-blocked', context: ctxA },
+      { kind: 'redirect-blocked', url: rss.url },
+    ],
+  ])('%s -> mapped state and a warning', async (_name, result, expected, warned) => {
+    const { states } = await run(fetchDeps(result));
+    await flush();
+    expect(states).toEqual([{ kind: 'loading', context: ctxA }, expected]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('feed-mode: fetch failed', warned);
+  });
+
+  it('cross-origin, granted, network -> fetch-failed network (no permission prompt)', async () => {
+    const deps = fetchDeps({ kind: 'network' }, { hasHostAccess: vi.fn().mockResolvedValue(true) });
+    const { states } = await run(
+      Object.assign(deps, {
+        getActiveTab: vi.fn().mockResolvedValue({ id: 7, url: 'https://other.example/' }),
+      }),
+    );
+    await flush();
+    expect(states).toEqual([
+      { kind: 'loading', context: ctxA },
+      { kind: 'fetch-failed', context: ctxA, reason: 'network' },
+    ]);
+    expect(warn).toHaveBeenCalledWith('feed-mode: fetch failed', { kind: 'network', url: rss.url });
+  });
+
+  it('same origin, network, host access granted -> fetch-failed network', async () => {
+    const deps = fetchDeps({ kind: 'network' }, { hasHostAccess: vi.fn().mockResolvedValue(true) });
+    const { states } = await run(deps);
+    await flush();
+    expect(states).toEqual([
+      { kind: 'loading', context: ctxA },
+      { kind: 'fetch-failed', context: ctxA, reason: 'network' },
+    ]);
+    expect(deps.hasHostAccess).toHaveBeenCalledWith('https://example.com');
+  });
+
+  it('same origin, network, not granted -> needs-permission (no warning)', async () => {
+    const deps = fetchDeps({ kind: 'network' });
+    const { states } = await run(deps);
+    await flush();
+    expect(states).toEqual([
+      { kind: 'loading', context: ctxA },
+      { kind: 'needs-permission', context: ctxA, origin: 'https://example.com', denied: false },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('fetchFeed rejecting -> fetch-failed network and an unexpected-error warning', async () => {
+    const error = new Error('boom');
+    const deps = fetchDeps(ok(''), { fetchFeed: vi.fn().mockRejectedValue(error) });
+    const { states } = await run(deps);
+    await flush();
+    expect(states).toEqual([
+      { kind: 'loading', context: ctxA },
+      { kind: 'fetch-failed', context: ctxA, reason: 'network' },
+    ]);
+    expect(warn).toHaveBeenCalledWith('feed-mode: unexpected error', {
+      kind: 'unexpected',
+      url: rss.url,
+      error,
+    });
+  });
+
+  it('createParser throwing -> fetch-failed network, no unhandled rejection', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const deps = fetchDeps(ok(rssXml(1)), {
+        createParser: () => {
+          throw new Error('no parser');
+        },
+      });
+      const { states } = await run(deps);
+      await flush();
+      expect(states.map((s) => s.kind)).toEqual(['loading', 'fetch-failed']);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+});
+
+describe('fetch pipeline: access decision', () => {
+  const otherTab = { id: 7, url: 'https://blog.example/post' };
+
+  it('cross-origin and granted -> fetches', async () => {
+    const deps = fetchDeps(ok(rssXml(1)), {
+      getActiveTab: vi.fn().mockResolvedValue(otherTab),
+      hasHostAccess: vi.fn().mockResolvedValue(true),
+    });
+    const { states } = await run(deps);
+    await flush();
+    expect(deps.hasHostAccess).toHaveBeenCalledWith('https://example.com');
+    expect(deps.fetchFeed).toHaveBeenCalledTimes(1);
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+  });
+
+  it('cross-origin and not granted -> needs-permission, fetchFeed not called', async () => {
+    const deps = fetchDeps(ok(rssXml(1)), {
+      getActiveTab: vi.fn().mockResolvedValue(otherTab),
+    });
+    const { states } = await run(deps);
+    await flush();
+    expect(states).toEqual([
+      { kind: 'loading', context: ctxA },
+      { kind: 'needs-permission', context: ctxA, origin: 'https://example.com', denied: false },
+    ]);
+    expect(deps.fetchFeed).not.toHaveBeenCalled();
+    expect(deps.requestHostAccess).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('a different port or scheme is a different origin', async () => {
+    const deps = fetchDeps(ok(rssXml(1)), {
+      getActiveTab: vi.fn().mockResolvedValue({ id: 7, url: 'http://example.com/post' }),
+    });
+    const { states } = await run(deps);
+    await flush();
+    expect(states[1]?.kind).toBe('needs-permission');
+    expect(deps.fetchFeed).not.toHaveBeenCalled();
+  });
+});
+
+describe('switching feeds and retrying', () => {
+  const atomXml =
+    '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>B1</title><link href="https://example.com/b/1"/><updated>2024-02-01T00:00:00Z</updated></entry></feed>';
+
+  function twoFeeds(fetchImpl: ReturnType<typeof vi.fn>): ControllerDeps {
+    return makeDeps({
+      detectFeeds: vi.fn().mockResolvedValue({ kind: 'ok', feeds: [rss, atom] }),
+      fetchFeed: fetchImpl as unknown as ControllerDeps['fetchFeed'],
+      hasHostAccess: vi.fn().mockResolvedValue(false),
+      createParser: () => new DOMParser(),
+    });
+  }
+  const ctxB = { feeds: [rss, atom], selected: atom };
+  const ctxAB = { feeds: [rss, atom], selected: rss };
+
+  it('onSelectFeed -> loading with the new selection, then fetches that feed', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockImplementation(async (url: string) => ok(url === rss.url ? rssXml(1) : atomXml, url));
+    const deps = twoFeeds(fetchImpl);
+    const { states, actions } = await run(deps);
+    await flush();
+    actions.onSelectFeed(atom.url);
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'ready', 'loading', 'ready']);
+    expect(states[2]).toEqual({ kind: 'loading', context: ctxB });
+    const last = states[3];
+    if (last?.kind !== 'ready') {
+      throw new Error('not ready');
+    }
+    expect(last.context).toEqual(ctxB);
+    expect(last.items.map((i: FeedItem) => i.title)).toEqual(['B1']);
+    expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual([rss.url, atom.url]);
+  });
+
+  it('onSelectFeed with an unknown url does nothing', async () => {
+    const deps = twoFeeds(vi.fn().mockResolvedValue(ok(rssXml(1))));
+    const { states, actions } = await run(deps);
+    await flush();
+    actions.onSelectFeed('https://evil.example/x.xml');
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+  });
+
+  it('slow A then switch to B: B wins even if A resolves later', async () => {
+    const a = deferred<FetchFeedResult>();
+    const b = deferred<FetchFeedResult>();
+    const fetchImpl = vi
+      .fn()
+      .mockImplementation((url: string) => (url === rss.url ? a.promise : b.promise));
+    const { states, actions } = await run(twoFeeds(fetchImpl));
+    actions.onSelectFeed(atom.url);
+    b.resolve(ok(atomXml, atom.url));
+    await flush();
+    a.resolve({ kind: 'timeout' });
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'loading', 'ready']);
+    expect(states[2]).toMatchObject({ kind: 'ready', context: ctxB });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('A resolving first, then B: A is dropped only if stale; B shown', async () => {
+    const a = deferred<FetchFeedResult>();
+    const b = deferred<FetchFeedResult>();
+    const fetchImpl = vi
+      .fn()
+      .mockImplementation((url: string) => (url === rss.url ? a.promise : b.promise));
+    const { states, actions } = await run(twoFeeds(fetchImpl));
+    actions.onSelectFeed(atom.url);
+    a.resolve(ok(rssXml(3)));
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'loading']);
+    b.resolve(ok(atomXml, atom.url));
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'loading', 'ready']);
+    expect(states[2]).toMatchObject({ context: ctxB });
+  });
+
+  it('stale failure results do not warn or emit', async () => {
+    const a = deferred<FetchFeedResult>();
+    const b = deferred<FetchFeedResult>();
+    const fetchImpl = vi
+      .fn()
+      .mockImplementation((url: string) => (url === rss.url ? a.promise : b.promise));
+    const { states, actions } = await run(twoFeeds(fetchImpl));
+    actions.onSelectFeed(atom.url);
+    a.resolve({ kind: 'http-error', status: 500 });
+    await flush();
+    expect(states).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+    b.resolve(ok(atomXml, atom.url));
+    await flush();
+  });
+
+  it('onRetry after a failure -> loading, fetches again, shows the new result', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: 'timeout' })
+      .mockResolvedValueOnce(ok(rssXml(2)));
+    const deps = twoFeeds(fetchImpl);
+    const { states, actions } = await run(deps);
+    await flush();
+    expect(states[1]).toMatchObject({ kind: 'fetch-failed', reason: 'timeout' });
+    actions.onRetry();
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'fetch-failed', 'loading', 'ready']);
+    expect(states[2]).toEqual({ kind: 'loading', context: ctxAB });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenLastCalledWith(rss.url);
+  });
+
+  it('onRetry during an in-flight fetch: the first result is ignored', async () => {
+    const first = deferred<FetchFeedResult>();
+    const second = deferred<FetchFeedResult>();
+    const fetchImpl = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { states, actions } = await run(twoFeeds(fetchImpl));
+    actions.onRetry();
+    first.resolve(ok(rssXml(5)));
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'loading']);
+    second.resolve(ok(rssXml(1)));
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['loading', 'loading', 'ready']);
+    if (states[2]?.kind !== 'ready') {
+      throw new Error('not ready');
+    }
+    expect(states[2].items).toHaveLength(1);
+  });
+
+  it('onRetry with no context (early failure) restarts from startup', async () => {
+    const getActiveTab = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('first'))
+      .mockResolvedValue({ id: 7, url: 'https://example.com/post' });
+    const deps = fetchDeps(ok(rssXml(1)), { getActiveTab });
+    const { states, actions } = await run(deps);
+    expect(states).toEqual([{ kind: 'fetch-failed', context: null, reason: 'network' }]);
+    actions.onRetry();
+    await flush();
+    expect(states.map((s) => s.kind)).toEqual(['fetch-failed', 'loading', 'loading', 'ready']);
+    expect(states[1]).toEqual({ kind: 'loading', context: null });
+    expect(getActiveTab).toHaveBeenCalledTimes(2);
+    expect(deps.fetchFeed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('stale results after hasHostAccess', () => {
+  const atomXml =
+    '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>B1</title><link href="https://example.com/b/1"/><updated>2024-02-01T00:00:00Z</updated></entry></feed>';
+  const ctxB = { feeds: [rss, atom], selected: atom };
+
+  function setup(
+    tabUrl: string,
+    access: Promise<boolean>,
+    fetchA: FetchFeedResult,
+    later: Promise<boolean> = Promise.resolve(true),
+  ) {
+    // hasHostAccess の 1 回目（フィード A）だけ遅らせ、以降は許可済みにする
+    const hasHostAccess = vi.fn().mockReturnValueOnce(access).mockReturnValue(later);
+    const fetchFeedMock = vi
+      .fn()
+      .mockImplementation(async (url: string) =>
+        url === rss.url ? fetchA : ok(atomXml, atom.url),
+      );
+    const deps = makeDeps({
+      getActiveTab: vi.fn().mockResolvedValue({ id: 7, url: tabUrl }),
+      detectFeeds: vi.fn().mockResolvedValue({ kind: 'ok', feeds: [rss, atom] }),
+      hasHostAccess,
+      fetchFeed: fetchFeedMock as unknown as ControllerDeps['fetchFeed'],
+      createParser: () => new DOMParser(),
+    });
+    return { deps, fetchFeedMock };
+  }
+
+  describe('cross-origin pre-fetch check', () => {
+    it('A resolves false after switching to B: no stale needs-permission', async () => {
+      const access = deferred<boolean>();
+      const { deps } = setup('https://blog.example/post', access.promise, ok(rssXml(1)));
+      const { states, actions } = await run(deps);
+      actions.onSelectFeed(atom.url);
+      await flush();
+      access.resolve(false);
+      await flush();
+      expect(states.map((s) => s.kind)).toEqual(['loading', 'loading', 'ready']);
+      expect(states[2]).toMatchObject({ kind: 'ready', context: ctxB });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('A resolves true after switching to B: A is not fetched', async () => {
+      const access = deferred<boolean>();
+      const { deps, fetchFeedMock } = setup(
+        'https://blog.example/post',
+        access.promise,
+        ok(rssXml(1)),
+      );
+      const { states, actions } = await run(deps);
+      actions.onSelectFeed(atom.url);
+      await flush();
+      access.resolve(true);
+      await flush();
+      expect(fetchFeedMock.mock.calls.map((c) => c[0])).toEqual([atom.url]);
+      expect(states.map((s) => s.kind)).toEqual(['loading', 'loading', 'ready']);
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('same-origin network -> permission check', () => {
+    it.each([
+      ['onSelectFeed', (a: PopupActions) => a.onSelectFeed(atom.url)],
+      ['onRetry', (a: PopupActions) => a.onRetry()],
+    ])('%s while A awaits hasHostAccess: stale false result is dropped', async (_n, act) => {
+      const access = deferred<boolean>();
+      const { deps } = setup(
+        'https://example.com/post',
+        access.promise,
+        { kind: 'network' },
+        new Promise(() => {}),
+      );
+      const { states, actions } = await run(deps);
+      await flush();
+      expect(deps.hasHostAccess).toHaveBeenCalledTimes(1);
+      act(actions);
+      await flush();
+      const before = states.length;
+      access.resolve(false);
+      await flush();
+      expect(states).toHaveLength(before);
+      expect(states.map((s) => s.kind)).not.toContain('needs-permission');
+      expect(states.map((s) => s.kind)).not.toContain('fetch-failed');
+      expect(warn).not.toHaveBeenCalled();
     });
   });
 });
