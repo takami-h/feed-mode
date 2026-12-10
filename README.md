@@ -68,3 +68,5 @@ npm run format:check  # Prettier
 ## ライセンス
 
 [MIT](./LICENSE)
+
+`.claude/skills/`、`.kiro/settings/`、`CLAUDE.md` は、[cc-sdd](https://github.com/gotalab/cc-sdd)（MIT）に由来します。著作権表示とライセンス文は [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) にあります。
