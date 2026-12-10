@@ -10,7 +10,7 @@
   - 完了条件: テスト、lint、型チェックのスクリプトがすべて成功し、innerHTML を使った試験コードが lint エラーになり、テスト内でタイムゾーンが Asia/Tokyo になっている
   - _Requirements: 4.14_
 
-- [ ] 1.2 manifest と popup ページの骨組み、アイコンを用意し、Chrome に読み込めるようにする
+- [x] 1.2 manifest と popup ページの骨組み、アイコンを用意し、Chrome に読み込めるようにする
   - 設計の Manifest Contract どおりに manifest を作る（activeTab、scripting、storage、optional_host_permissions、最小 Chrome バージョン 123、CSP。host_permissions と content_scripts は宣言しない）
   - popup ページに、color-scheme の meta、main 要素と見出し、描画先のルート要素、スタイルシートへの参照、モジュールとして読み込むエントリスクリプトへの参照を置く。スタイルシートとエントリスクリプトは、この時点では空でよい
   - 4 サイズのアイコンを用意し、ビルドの出力先にある popup ページのパスを manifest の default_popup と一致させる
@@ -188,4 +188,5 @@
 - **4.2 の結果と注意**: `detectFeeds(tabId)` は `{ kind: 'ok', feeds } | { kind: 'unavailable' }` を返す（フィードなしは `ok` で `feeds: []`。制限ページや注入の失敗は `unavailable`）。注入する `extractFeedLinks` は自己完結が必須で、本番のビルド（Vite 8 の既定の minify と target）でも自己完結が保たれることをレビューで確認済み。ただし `build.target` を下げる、`keepNames` を有効にするなどの設定変更で壊れうる。vite.config.ts を変えるときは、ビルド後の関数を `toString()` から再構築して動くかを確認する。結果の不正な要素は、全体を不可にせず捨てる。大量の link への上限は設けていない（設計に記載なし）
 - **4.3 の結果と設計との差分**: `originPattern` は設計の `string` ではなく `string | null` を返す（http(s) 以外や不正な入力は null。`hasHostAccess` と `requestHostAccess` は null のとき chrome を呼ばず false）。ポート番号はパターンから落とす（Chrome の仕様では、ポートなしのパターンは全ポートに一致するので、非標準ポートのフィードでも取得できる。付与範囲はそのホストの全ポートに広がる）。`requestHostAccess` は `chrome.permissions.request` を同期的に呼ぶので、5.3 は、クリックのハンドラ内で、await を挟まずに呼ぶこと。`PendingRequest` は `{ feedUrl, origin }` で、どちらも http(s) の URL でなければ読み出しは null。IPv6 ホストのパターンは実機で未確認（Task 2 の実機確認のついでに試す）。design.md の HostAccess のシグネチャは、`string | null` に直しておくとよい
 - **4.4 の結果**: `getActiveTab(): Promise<{ id, url: string | null } | null>`（`query({ active: true, currentWindow: true })`。失敗や id なしは null）と、`openInNewTab(url, { background }): Promise<void>`（設計どおり戻り値なし。開けなかった場合も呼び出し側には分からない）。URL は `new URL` で検証し、http(s) の `href` だけを `tabs.create({ url, active: !background })` に渡す（前後の空白や大文字小文字は正規化して開く）。前面で開くと popup が閉じ、背面なら開いたままになる挙動はブラウザ側の動作で、単体テストの対象外（実機確認で見る）
+- **1.2 の実機確認（完了）**: ユーザーが dist/ を実機の Chrome に読み込み、アイコンが出て、popup が開いて見出し「最近の記事」が表示されることを確認した（2026-12-10）。現時点では幅の指定がないため、見出しが縦に折り返されて見えるが、5.5 のスタイルで解消する想定の挙動。全サイトへのアクセスの警告は、manifest に host_permissions を宣言していないこと（`src/manifest.test.ts` が検証）で出ない設計
 
