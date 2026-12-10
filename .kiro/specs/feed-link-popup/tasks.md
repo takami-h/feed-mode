@@ -74,7 +74,7 @@
   - _Requirements: 4.7_
 
 - [ ] 4. ブラウザ API と通信のアダプタ
-- [ ] 4.1 (P) フィードを取得し、失敗を種類ごとに分類する
+- [x] 4.1 (P) フィードを取得し、失敗を種類ごとに分類する
   - 1 回の取得ごとに 10 秒のタイムアウトを 1 つ作り、本文の読み込みとリダイレクトの判別のための再リクエストにも同じタイムアウトを使う。Cookie は送らず、キャッシュも使わない
   - 成功時は 3.1 でデコードした本文と、レスポンスの最終的な URL を返す。4xx / 5xx は HTTP エラー、タイムアウトはタイムアウトとして返す
   - ネットワークエラーのときは redirect: manual で 1 回だけ再リクエストし、リダイレクトなら「転送による失敗」、そうでなければ「ネットワークエラー」として返す。例外は投げない
@@ -190,4 +190,5 @@
 - **4.4 の結果**: `getActiveTab(): Promise<{ id, url: string | null } | null>`（`query({ active: true, currentWindow: true })`。失敗や id なしは null）と、`openInNewTab(url, { background }): Promise<void>`（設計どおり戻り値なし。開けなかった場合も呼び出し側には分からない）。URL は `new URL` で検証し、http(s) の `href` だけを `tabs.create({ url, active: !background })` に渡す（前後の空白や大文字小文字は正規化して開く）。前面で開くと popup が閉じ、背面なら開いたままになる挙動はブラウザ側の動作で、単体テストの対象外（実機確認で見る）
 - **1.2 の実機確認（完了）**: ユーザーが dist/ を実機の Chrome に読み込み、アイコンが出て、popup が開いて見出し「最近の記事」が表示されることを確認した（2026-12-10）。現時点では幅の指定がないため、見出しが縦に折り返されて見えるが、5.5 のスタイルで解消する想定の挙動。全サイトへのアクセスの警告は、manifest に host_permissions を宣言していないこと（`src/manifest.test.ts` が検証）で出ない設計
 - **タスク 2（スパイク）の結果（2026-12-10）**: 3 点とも設計の想定どおりで、Controller と FetchFeed の設計変更は不要。詳細は research.md の「実機スパイクの結果」。4.1 と 5.x に進める。注意点: `permissions.contains` は activeTab の一時権限を反映しない（同一オリジンの判定に使わない）。許可ダイアログで popup は閉じ、`request` の完了通知は受け取れない（開き直したときの再開は PendingStore と `contains` で行う）
+- **4.1 の結果**: `fetchFeed(url, deps?)`（`src/net/fetch-feed.ts`）は `{ kind: 'ok', text, finalUrl } | { kind: 'timeout' } | { kind: 'http-error', status } | { kind: 'redirect-blocked' } | { kind: 'network' }` を返し、例外は投げない（失敗の種類名は設計どおり `network`）。タイムアウトの `AbortSignal.timeout(10_000)` は、取得、本文の読み込み、転送の探査の 3 か所で同じものを使う。非 2xx（3xx や status 0 を含む）は `http-error`。探査は、`TypeError` のあとに 1 回だけ。探査の途中でタイムアウトしたら `timeout`。探査のリクエストにも `cache: 'no-store'` を付けている（設計書は付けていないので、設計書の側を直す）。10 秒のタイムアウトは spy でだけ検証していて、本物のタイマーでの確認は 6.2 の実機確認に任せる。本文のサイズ上限は設計どおり設けない。`referrerPolicy` は未指定（拡張機能のページなので影響は小さい）。`src/net/` は structure.md にまだ載っていないので、実装後の `/kiro-steering` で追記する
 
