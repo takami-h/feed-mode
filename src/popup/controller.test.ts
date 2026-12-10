@@ -1107,3 +1107,216 @@ describe('permission flow', () => {
     });
   });
 });
+
+// ---- 1.2（feed-link-popup-load-more）: 続きの記事の表示とリセット ----
+
+describe('show more', () => {
+  type Ready = Extract<PopupState, { kind: 'ready' }>;
+
+  function asReady(state: PopupState | undefined): Ready {
+    if (state?.kind !== 'ready') {
+      throw new Error(`not ready: ${String(state?.kind)}`);
+    }
+    return state;
+  }
+
+  const titles = (state: Ready): string[] => state.items.map((i: FeedItem) => i.title);
+  const newest = (count: number, total = 25): string[] =>
+    Array.from({ length: count }, (_v, i) => `T${String(total - i)}`);
+
+  async function readyWith25(
+    overrides: Partial<ControllerDeps> = {},
+  ): Promise<{ deps: ControllerDeps; states: PopupState[]; actions: PopupActions }> {
+    const deps = fetchDeps(ok(rssXml(25)), overrides);
+    const { states, actions } = await run(deps);
+    await flush();
+    expect(asReady(states.at(-1)).items).toHaveLength(10);
+    return { deps, states, actions };
+  }
+
+  it('25 items: 10 -> 20 (added 10) -> 25 (added 5), prefix unchanged, then nothing more', async () => {
+    const { states, actions } = await readyWith25();
+    const first = asReady(states.at(-1));
+
+    actions.onShowMore();
+    const second = asReady(states.at(-1));
+    expect(states).toHaveLength(3);
+    expect(titles(second)).toEqual(newest(20));
+    expect(second.items.slice(0, 10)).toEqual(first.items);
+    expect(second.total).toBe(25);
+    expect(second.added).toBe(10);
+    expect(second.context).toEqual(first.context);
+
+    actions.onShowMore();
+    const third = asReady(states.at(-1));
+    expect(states).toHaveLength(4);
+    expect(titles(third)).toEqual(newest(25));
+    expect(third.items.slice(0, 20)).toEqual(second.items);
+    expect(third.total).toBe(25);
+    expect(third.added).toBe(5);
+    expect(third.context).toEqual(first.context);
+
+    actions.onShowMore();
+    await flush();
+    expect(states).toHaveLength(4);
+  });
+
+  it('emits synchronously, without fetching, saving, or calling any adapter', async () => {
+    const { deps, states, actions } = await readyWith25();
+    const calls = (Object.values(deps) as unknown[])
+      .filter((f): f is ReturnType<typeof vi.fn> => vi.isMockFunction(f))
+      .map((f) => f.mock.calls.length);
+
+    actions.onShowMore();
+    // await を挟まずに通知されている
+    expect(states).toHaveLength(3);
+    expect(asReady(states.at(-1)).items).toHaveLength(20);
+    await flush();
+
+    expect(deps.fetchFeed).toHaveBeenCalledTimes(1);
+    expect(deps.savePending).not.toHaveBeenCalled();
+    const after = (Object.values(deps) as unknown[])
+      .filter((f): f is ReturnType<typeof vi.fn> => vi.isMockFunction(f))
+      .map((f) => f.mock.calls.length);
+    expect(after).toEqual(calls);
+  });
+
+  it('10 or fewer items: onShowMore emits nothing', async () => {
+    const { states, actions } = await run(fetchDeps(ok(rssXml(10))));
+    await flush();
+    expect(states).toHaveLength(2);
+    actions.onShowMore();
+    expect(states).toHaveLength(2);
+  });
+
+  it('does nothing while loading', async () => {
+    const d = deferred<FetchFeedResult>();
+    const deps = fetchDeps(d.promise);
+    const { states, actions } = await run(deps);
+    expect(states.map((s) => s.kind)).toEqual(['loading']);
+    actions.onShowMore();
+    expect(states.map((s) => s.kind)).toEqual(['loading']);
+    d.resolve(ok(rssXml(25)));
+    await flush();
+    const ready = asReady(states.at(-1));
+    expect(ready.items).toHaveLength(10);
+    expect(ready.added).toBe(0);
+  });
+
+  it('does nothing while showing fetch-failed (even after an earlier ready)', async () => {
+    const fetchFeed = vi
+      .fn()
+      .mockResolvedValueOnce(ok(rssXml(25)))
+      .mockResolvedValue({ kind: 'timeout' });
+    const { states, actions } = await readyWith25({
+      fetchFeed: fetchFeed as unknown as ControllerDeps['fetchFeed'],
+    });
+    actions.onRetry();
+    await flush();
+    expect(states.at(-1)?.kind).toBe('fetch-failed');
+    const count = states.length;
+    actions.onShowMore();
+    expect(states).toHaveLength(count);
+  });
+
+  it('does nothing during the reloading started by retry', async () => {
+    const d = deferred<FetchFeedResult>();
+    const fetchFeed = vi
+      .fn()
+      .mockResolvedValueOnce(ok(rssXml(25)))
+      .mockReturnValue(d.promise);
+    const { states, actions } = await readyWith25({
+      fetchFeed: fetchFeed as unknown as ControllerDeps['fetchFeed'],
+    });
+    actions.onRetry();
+    expect(states.at(-1)?.kind).toBe('loading');
+    const count = states.length;
+    actions.onShowMore();
+    expect(states).toHaveLength(count);
+  });
+
+  it('after growing to 20, selecting another feed starts that feed at 10, added 0', async () => {
+    const fetchFeed = vi
+      .fn()
+      .mockImplementation(async (url: string) => ok(rssXml(url === rss.url ? 25 : 30), url));
+    const { states, actions } = await readyWith25({
+      detectFeeds: vi.fn().mockResolvedValue({ kind: 'ok', feeds: [rss, atom] }),
+      fetchFeed: fetchFeed as unknown as ControllerDeps['fetchFeed'],
+    });
+    actions.onShowMore();
+    expect(asReady(states.at(-1)).items).toHaveLength(20);
+
+    actions.onSelectFeed(atom.url);
+    await flush();
+    const ready = asReady(states.at(-1));
+    expect(ready.context.selected).toEqual(atom);
+    expect(titles(ready)).toEqual(newest(10, 30));
+    expect(ready.total).toBe(30);
+    expect(ready.added).toBe(0);
+
+    // 切り替え後の続きは、新しいフィードの 11 件目から
+    actions.onShowMore();
+    expect(titles(asReady(states.at(-1)))).toEqual(newest(20, 30));
+  });
+
+  it('after growing to 20, retry starts again at 10, added 0', async () => {
+    const { states, actions } = await readyWith25();
+    actions.onShowMore();
+    expect(asReady(states.at(-1)).items).toHaveLength(20);
+
+    actions.onRetry();
+    await flush();
+    expect(states.slice(-2).map((s) => s.kind)).toEqual(['loading', 'ready']);
+    const ready = asReady(states.at(-1));
+    expect(titles(ready)).toEqual(newest(10));
+    expect(ready.total).toBe(25);
+    expect(ready.added).toBe(0);
+  });
+
+  it('after growing to 20, a fetch resumed by granting access starts at 10, added 0', async () => {
+    const { deps, states, actions } = await readyWith25({
+      getActiveTab: vi.fn().mockResolvedValue({ id: 7, url: 'https://blog.example/post' }),
+      // 起動時は許可済み、再試行時は未許可、許可後は許可済み
+      hasHostAccess: vi
+        .fn()
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false)
+        .mockResolvedValue(true),
+      requestHostAccess: vi.fn().mockResolvedValue(true),
+    });
+    actions.onShowMore();
+    expect(asReady(states.at(-1)).items).toHaveLength(20);
+
+    actions.onRetry();
+    await flush();
+    expect(states.at(-1)?.kind).toBe('needs-permission');
+    const count = states.length;
+    actions.onShowMore();
+    expect(states).toHaveLength(count);
+
+    actions.onRequestPermission();
+    await flush();
+    expect(deps.requestHostAccess).toHaveBeenCalledTimes(1);
+    expect(states.slice(-2).map((s) => s.kind)).toEqual(['loading', 'ready']);
+    const ready = asReady(states.at(-1));
+    expect(titles(ready)).toEqual(newest(10));
+    expect(ready.total).toBe(25);
+    expect(ready.added).toBe(0);
+  });
+
+  it('reopening (a second startController with the same deps) starts at 10, added 0', async () => {
+    const deps = fetchDeps(ok(rssXml(25)));
+    const first = await run(deps);
+    await flush();
+    first.actions.onShowMore();
+    expect(asReady(first.states.at(-1)).items).toHaveLength(20);
+
+    const second = await run(deps);
+    await flush();
+    expect(second.states.map((s) => s.kind)).toEqual(['loading', 'ready']);
+    const ready = asReady(second.states.at(-1));
+    expect(titles(ready)).toEqual(newest(10));
+    expect(ready.total).toBe(25);
+    expect(ready.added).toBe(0);
+  });
+});

@@ -50,6 +50,7 @@ export interface PopupActions {
   onRequestPermission(): void; // 同期関数。最初に requestHostAccess を呼ぶ
   onRetry(): void;
   onOpenItem(url: string, options: OpenTabOptions): void;
+  onShowMore(): void; // 同期関数。取得し直さずに、続きの記事を最大 MAX_ITEMS 件追加して通知する
 }
 
 export interface ControllerDeps {
@@ -367,6 +368,16 @@ export async function startController(deps: ControllerDeps, onState: OnState): P
     },
     onOpenItem(url, options) {
       void deps.openInNewTab(url, options);
+    },
+    onShowMore() {
+      // 取得中や失敗の表示中（listing が null）、または続きがないときは何もしない
+      if (listing === null || listing.shown >= listing.all.length) {
+        return;
+      }
+      const shown = Math.min(listing.shown + MAX_ITEMS, listing.all.length);
+      const added = shown - listing.shown;
+      listing = { ...listing, shown };
+      emitListing(added);
     },
   };
 

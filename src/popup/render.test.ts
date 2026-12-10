@@ -15,6 +15,7 @@ function makeActions(): PopupActions {
     onRequestPermission: vi.fn(),
     onRetry: vi.fn(),
     onOpenItem: vi.fn(),
+    onShowMore: vi.fn(),
   };
 }
 

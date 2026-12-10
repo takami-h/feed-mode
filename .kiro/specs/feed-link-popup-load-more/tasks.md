@@ -8,7 +8,7 @@
   - 完了条件: 25 件のフィードで最初の記事一覧が 10 件・全件数 25・追加件数 0 になり、10 件ちょうどと 9 件のフィードでは全件数が表示件数と一致するテストが通る。既存のテストがすべて通り、型チェックが成功する
   - _Requirements: 1.1, 1.6_
 
-- [ ] 1.2 「もっと見る」の操作で次の最大 10 件を追加し、切り替えや再取得では 10 件に戻す
+- [x] 1.2 「もっと見る」の操作で次の最大 10 件を追加し、切り替えや再取得では 10 件に戻す
   - 記事一覧を表示中で未表示の記事があるときだけ、表示件数を最大 10 件増やし、前回の記事を先頭にそのまま含む新しい記事一覧の状態を同期的に通知する。追加件数には実際に増えた件数を入れる
   - 未表示の記事がないとき、記事一覧以外の状態（読み込み中、取得失敗など）のときは何もしない
   - フィードの取得や保存のアダプタは呼ばない。表示件数は保存しない
@@ -48,3 +48,4 @@
 
 ## Implementation Notes
 - 1.1: controller は `listing`（context、並べ替え済みの全件、表示件数）を持ち、`emitListing(added)` で ready を通知する。1.2 の `onShowMore` は `listing.shown` を増やしてから `emitListing(増えた件数)` を呼ぶ。render.test.ts の ready は `readyState(context, items)`（total = items.length、added 0）で組み立てる
+- 1.2: `PopupActions.onShowMore()` は同期で、`listing` がないか未表示がなければ何もしない。render.test.ts の `makeActions` には `onShowMore: vi.fn()` がある
