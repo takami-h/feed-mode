@@ -91,7 +91,7 @@
   - _Boundary: ExtractFeedLinks, DetectFeeds_
   - _Requirements: 1.1, 1.2, 1.3, 1.5, 6.2_
 
-- [ ] 4.3 (P) サイトへのアクセス権の確認と要求、および許可要求中の状態の保存を行う
+- [x] 4.3 (P) サイトへのアクセス権の確認と要求、および許可要求中の状態の保存を行う
   - オリジンを権限のパターンに変換し、許可済みかの確認と、許可の要求を行う。要求が失敗した場合は「許可されなかった」とする
   - 許可要求中の状態（フィードの URL とオリジン）を、セッション限りのストレージにタブ単位で保存、読み出し、削除する。読み出した値の形が不正なら「なし」とする
   - 完了条件: Chrome API をモックしたテストで、オリジンのパターン化、確認と要求の結果、保存した状態の読み出しと削除、不正な値の扱いが確認でき、セッション以外のストレージを使っていない
@@ -186,4 +186,5 @@
 - **3.5 の結果**: `selectLatest(items, max = MAX_ITEMS)` は新しい配列を返し、入力と各記事は変更しない。`max` は小数なら切り捨て、負数と NaN は 0（空配列）、Infinity は全件。日時が同じで `order` も同じ記事は、安定ソートにより入力順を保つ。Invalid Date は日時なしとして扱う
 - **3.6 の結果**: ファイル名は設計書どおり `src/feed/format-date.ts`（エクスポートは `formatDateTime(date: Date): string`）。Invalid Date は空文字列を返す。日時のない記事（null）の扱いは 5.4 の UI 側で行い、この関数には null を渡さない。年は 4 桁に 0 埋めし、負の年は想定外（表示が崩れるが実用上は到達しない）
 - **4.2 の結果と注意**: `detectFeeds(tabId)` は `{ kind: 'ok', feeds } | { kind: 'unavailable' }` を返す（フィードなしは `ok` で `feeds: []`。制限ページや注入の失敗は `unavailable`）。注入する `extractFeedLinks` は自己完結が必須で、本番のビルド（Vite 8 の既定の minify と target）でも自己完結が保たれることをレビューで確認済み。ただし `build.target` を下げる、`keepNames` を有効にするなどの設定変更で壊れうる。vite.config.ts を変えるときは、ビルド後の関数を `toString()` から再構築して動くかを確認する。結果の不正な要素は、全体を不可にせず捨てる。大量の link への上限は設けていない（設計に記載なし）
+- **4.3 の結果と設計との差分**: `originPattern` は設計の `string` ではなく `string | null` を返す（http(s) 以外や不正な入力は null。`hasHostAccess` と `requestHostAccess` は null のとき chrome を呼ばず false）。ポート番号はパターンから落とす（Chrome の仕様では、ポートなしのパターンは全ポートに一致するので、非標準ポートのフィードでも取得できる。付与範囲はそのホストの全ポートに広がる）。`requestHostAccess` は `chrome.permissions.request` を同期的に呼ぶので、5.3 は、クリックのハンドラ内で、await を挟まずに呼ぶこと。`PendingRequest` は `{ feedUrl, origin }` で、どちらも http(s) の URL でなければ読み出しは null。IPv6 ホストのパターンは実機で未確認（Task 2 の実機確認のついでに試す）。design.md の HostAccess のシグネチャは、`string | null` に直しておくとよい
 
