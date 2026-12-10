@@ -1,7 +1,7 @@
 # Implementation Plan
 
 - [ ] 1. 基盤: 開発環境と拡張機能の骨格
-- [ ] 1.1 型チェック、テスト、lint、フォーマットの開発環境を整え、共有の型を定義する
+- [x] 1.1 型チェック、テスト、lint、フォーマットの開発環境を整え、共有の型を定義する
   - Node 24 LTS 以上を前提に、ビルド（watch ビルドを含む）、テスト、lint、型チェックの npm スクリプトを用意する
   - TypeScript は strict モードとし、typescript-eslint がサポートする最新のメジャーバージョンに固定する（7.x に未対応なら 1 つ前のメジャーにする）
   - テストは jsdom 環境で実行し、テストファイルは対象と同じ場所に置く。タイムゾーンをテスト全体で Asia/Tokyo に固定し、テストファイルがない状態でもテストが成功するようにする
@@ -162,3 +162,9 @@
   - chrome://extensions と Chrome ウェブストアで「使用できない」と表示され、Tab と Enter キーだけでフィードの切り替えと記事を開く操作ができる
   - 完了条件: 上記のシナリオがすべて期待どおりに動作し、すべてのテスト、lint、型チェック、ビルドが成功する
   - _Requirements: 1.1, 1.5, 3.7, 3.9, 4.2, 5.1, 5.2, 5.3, 5.4, 6.1_
+
+## Implementation Notes
+- TypeScript は `~6.0.3` に固定している。typescript-eslint 8.75.0 の peer 範囲が `<6.1.0` で、7.x は未対応のため。typescript-eslint が 7.x に対応したら見直す
+- 相対 import は拡張子なし（structure.md の規約）で書く。tsconfig の `allowImportingTsExtensions` は拡張子付きを「許可」するだけで、強制ではない
+- テストのタイムゾーンは vitest.config.ts で Asia/Tokyo に固定済み（`TZ=UTC` で実行しても通ることを確認済み）。日時を扱うテストはこれを前提にしてよい
+- `npm run build` と `npm run dev` は 1.2 で vite.config.ts と popup ページができるまで成功しない
