@@ -24,6 +24,7 @@ export const MESSAGES = {
   allow: '許可',
   allowAgain: 'もう一度許可',
   retry: '再試行',
+  showMore: 'もっと見る',
 } as const;
 
 const FEED_SELECT_ID = 'feed-select';
@@ -210,6 +211,13 @@ function createBody(doc: Document, state: PopupState, actions: PopupActions): Bo
       for (const item of state.items) {
         list.append(createItem(doc, item, actions));
       }
+      // 未表示の記事があるときだけ、一覧の後ろに「もっと見る」を置く（件数の計算は controller が持つ）
+      if (state.items.length < state.total) {
+        const more = createButton(doc, MESSAGES.showMore, () => {
+          actions.onShowMore();
+        });
+        return { status: [], after: [list, more] };
+      }
       return { status: [], after: [list] };
     }
   }
@@ -218,7 +226,7 @@ function createBody(doc: Document, state: PopupState, actions: PopupActions): Bo
 /**
  * PopupState を root の中に描画する。文字列はすべて textContent で設定する。
  * status 領域（role="status"）は root ごとに 1 つ作って使い回し、中身だけを入れ替える。
- * 並びは [フィード選択] → [status 領域] → [progress または記事一覧]
+ * 並びは [フィード選択] → [status 領域] → [progress または記事一覧] → [もっと見る（未表示があるときだけ）]
  */
 export function render(root: HTMLElement, state: PopupState, actions: PopupActions): void {
   const doc = root.ownerDocument;

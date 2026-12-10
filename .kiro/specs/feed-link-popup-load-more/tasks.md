@@ -17,7 +17,7 @@
   - _Requirements: 1.3, 1.4, 1.5, 1.7, 2.1, 2.2, 2.3, 2.4_
 
 - [ ] 2. 記事一覧の描画の拡張
-- [ ] 2.1 未表示の記事があるときに、一覧の後ろに「もっと見る」ボタンを表示する
+- [x] 2.1 未表示の記事があるときに、一覧の後ろに「もっと見る」ボタンを表示する
   - 表示件数が全件数より少ないときだけ、記事一覧の後ろに「もっと見る」ボタンを置く。文言は表示文言の定義にまとめる
   - ボタンはネイティブのボタン要素とし、押すと 1.2 の操作を呼ぶ。独自のキーボード処理は付けない
   - 追加された記事も既存の記事と同じ構造（リンクと日時）で描画する
@@ -49,3 +49,4 @@
 ## Implementation Notes
 - 1.1: controller は `listing`（context、並べ替え済みの全件、表示件数）を持ち、`emitListing(added)` で ready を通知する。1.2 の `onShowMore` は `listing.shown` を増やしてから `emitListing(増えた件数)` を呼ぶ。render.test.ts の ready は `readyState(context, items)`（total = items.length、added 0）で組み立てる
 - 1.2: `PopupActions.onShowMore()` は同期で、`listing` がないか未表示がなければ何もしない。render.test.ts の `makeActions` には `onShowMore: vi.fn()` がある
+- 2.1: ready の描画は `after: [list, more]`。ボタンは `items.length < total` のときだけ。render.test.ts の `readyState(context, items, { total?, added? })` で件数を上書きできる

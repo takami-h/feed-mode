@@ -23,9 +23,19 @@ function item(title: string, url: string, date: Date | null, order = 0): FeedIte
   return { title, url, date, order };
 }
 
-// 取得直後の ready（全件を表示中、追加なし）
-function readyState(context: FeedContext, items: readonly FeedItem[]): PopupState {
-  return { kind: 'ready', context, items, total: items.length, added: 0 };
+// 既定は取得直後の ready（全件を表示中、追加なし）。total / added は必要に応じて上書きする
+function readyState(
+  context: FeedContext,
+  items: readonly FeedItem[],
+  overrides: { readonly total?: number; readonly added?: number } = {},
+): PopupState {
+  return {
+    kind: 'ready',
+    context,
+    items,
+    total: overrides.total ?? items.length,
+    added: overrides.added ?? 0,
+  };
 }
 
 let root: HTMLElement;
@@ -67,6 +77,7 @@ describe('文言の定数', () => {
     expect(MESSAGES.allow).toBe('許可');
     expect(MESSAGES.allowAgain).toBe('もう一度許可');
     expect(MESSAGES.retry).toBe('再試行');
+    expect(MESSAGES.showMore).toBe('もっと見る');
   });
 });
 
@@ -370,6 +381,114 @@ describe('記事一覧', () => {
     const bad: FeedLink = { url: 'javascript:alert(1)', title: null, format: 'rss' };
     render(root, { kind: 'redirect-blocked', context: { feeds: [bad], selected: bad } }, actions);
     expect(root.querySelector('a')).toBeNull();
+  });
+});
+
+describe('もっと見る', () => {
+  // 日時付きの記事を n 件作る（order は 0 始まり）
+  function manyItems(n: number): FeedItem[] {
+    return Array.from({ length: n }, (_, i) =>
+      item(
+        `記事${String(i + 1)}`,
+        `https://example.com/${String(i + 1)}`,
+        new Date(Date.UTC(2024, 2, 5, 14, 7 - i)),
+        i,
+      ),
+    );
+  }
+
+  it('未表示の記事があるときは、一覧の直後に「もっと見る」ボタンを置く', () => {
+    render(root, readyState(single, manyItems(10), { total: 25 }), actions);
+    expect(buttons()).toHaveLength(1);
+    const button = buttons()[0] as HTMLButtonElement;
+    expect(button.textContent).toBe('もっと見る');
+    expect(button.type).toBe('button');
+    expect(button.getAttribute('type')).toBe('button');
+    expect(button.previousElementSibling).toBe(mustQuery('ol'));
+    expect(root.lastElementChild).toBe(button);
+    expect(Array.from(root.children).map((el) => el.tagName)).toEqual(['DIV', 'OL', 'BUTTON']);
+    // status 領域の中には置かない
+    expect(status().contains(button)).toBe(false);
+  });
+
+  it('フィード選択があるときも、並びは セレクタ → status → ol → ボタン', () => {
+    render(root, readyState(multi, manyItems(10), { total: 11 }), actions);
+    expect(Array.from(root.children).map((el) => el.tagName)).toEqual([
+      'DIV',
+      'DIV',
+      'OL',
+      'BUTTON',
+    ]);
+    expect(root.children[1]).toBe(status());
+  });
+
+  it('ボタンの click で onShowMore が 1 回呼ばれ、ほかのアクションは呼ばれない', () => {
+    render(root, readyState(single, manyItems(10), { total: 25 }), actions);
+    buttons()[0]?.click();
+    expect(actions.onShowMore).toHaveBeenCalledTimes(1);
+    expect(actions.onRetry).not.toHaveBeenCalled();
+    expect(actions.onRequestPermission).not.toHaveBeenCalled();
+    expect(actions.onOpenItem).not.toHaveBeenCalled();
+  });
+
+  it('すべて表示しているとき（items.length === total）はボタンを出さない', () => {
+    render(root, readyState(single, manyItems(10)), actions);
+    expect(buttons()).toHaveLength(0);
+    render(root, readyState(single, manyItems(25), { added: 5 }), actions);
+    expect(buttons()).toHaveLength(0);
+    expect(root.querySelectorAll('li')).toHaveLength(25);
+  });
+
+  it('記事が 10 件以下のフィード（items.length === total）ではボタンを出さない', () => {
+    render(root, readyState(single, manyItems(3)), actions);
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it('再描画してもボタンは重複せず、クリックも 1 回だけ働く', () => {
+    const state = readyState(single, manyItems(10), { total: 25 });
+    render(root, state, actions);
+    render(root, state, actions);
+    expect(buttons()).toHaveLength(1);
+    buttons()[0]?.click();
+    expect(actions.onShowMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('すべて表示した状態へ再描画すると、ボタンが消える', () => {
+    render(root, readyState(single, manyItems(20), { total: 25, added: 10 }), actions);
+    expect(buttons()).toHaveLength(1);
+    render(root, readyState(single, manyItems(25), { total: 25, added: 5 }), actions);
+    expect(buttons()).toHaveLength(0);
+  });
+
+  it('追加された記事（11 件目以降）も同じ形式（リンクと日時）で描画され、クリックで onOpenItem が呼ばれる', () => {
+    render(root, readyState(single, manyItems(20), { total: 25, added: 10 }), actions);
+    const lis = Array.from(root.querySelectorAll('li'));
+    expect(lis).toHaveLength(20);
+    const eleventh = lis[10] as HTMLLIElement;
+    const link = eleventh.querySelector('a');
+    expect(link?.textContent).toBe('記事11');
+    expect(link?.getAttribute('href')).toBe('https://example.com/11');
+    const time = eleventh.querySelector('time');
+    expect(time?.getAttribute('datetime')).toBe('2024-03-05T13:57:00.000Z');
+    expect(time?.textContent).toBe('2024-03-05 22:57');
+    // 先頭の記事と同じ構造
+    expect(Array.from(eleventh.children).map((el) => el.tagName)).toEqual(
+      Array.from((lis[0] as HTMLLIElement).children).map((el) => el.tagName),
+    );
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(actions.onOpenItem).toHaveBeenCalledWith('https://example.com/11', {
+      background: false,
+    });
+    const last = lis[19]?.querySelector('a');
+    last?.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }),
+    );
+    expect(actions.onOpenItem).toHaveBeenLastCalledWith('https://example.com/20', {
+      background: true,
+    });
+    expect(actions.onShowMore).not.toHaveBeenCalled();
   });
 });
 

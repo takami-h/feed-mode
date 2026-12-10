@@ -148,3 +148,8 @@ progress {
   margin-top: 8px;
   accent-color: var(--fm-accent);
 }
+
+/* 記事一覧の後ろの「もっと見る」 */
+ol + button {
+  margin-top: 8px;
+}
