@@ -51,3 +51,4 @@
 - 1.2: `PopupActions.onShowMore()` は同期で、`listing` がないか未表示がなければ何もしない。render.test.ts の `makeActions` には `onShowMore: vi.fn()` がある
 - 2.1: ready の描画は `after: [list, more]`。ボタンは `items.length < total` のときだけ。render.test.ts の `readyState(context, items, { total?, added? })` で件数を上書きできる
 - 2.2: render は `added > 0` のとき最後に追加分の先頭へ `focus()` し、status 領域に `p.visually-hidden`（`MESSAGES.itemsAdded`）を入れる。jsdom でフォーカスを検査するには root を document に接続しておく
+- 3.2: 2026-12-10、ユーザーが Chrome で手動確認の手順 1〜6（10 件ずつの追加とボタンの消失、キーボード操作とフォーカス移動、VoiceOver の読み上げ、フィード切り替えで 10 件に戻ること）を実施し、期待どおりに動作することを確認した
