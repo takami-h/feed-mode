@@ -1,4 +1,26 @@
 {
+  "permissions": {
+    "deny": [
+      "Bash(git reset --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .*)",
+      "Bash(git restore*)",
+      "Bash(git clean*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(rm -rf*)",
+      "Bash(rm -fr*)",
+      "Bash(git push*)",
+      "Bash(gh repo delete*)",
+      "Bash(gh repo edit*)",
+      "Edit(/scripts/check.sh)",
+      "Edit(/.github/**)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/REVIEW.md)"
+    ]
+  },
   "hooks": {
     "PostToolUse": [
       {
