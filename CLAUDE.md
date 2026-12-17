@@ -20,6 +20,14 @@ Kiro-style Spec-Driven Development on an agentic SDLC
 ## Development Guidelines
 - Think in English, generate responses in Japanese. All Markdown content written to project files (e.g., requirements.md, design.md, tasks.md, research.md, validation reports) MUST be written in the target language configured for this specification (see spec.json.language).
 
+## Checks and Done
+- Run `bash scripts/check.sh` (typecheck, lint, format:check, test, build) before calling a task done. CI runs the same script on every PR and main can't merge without it, so a local pass is the earliest signal. For one file: `npx vitest run <path>`.
+- If a check looks wrong, say so instead of editing `scripts/check.sh`, `.github/`, `.claude/settings.json`, lint or test config to make it pass: those files decide what passes, and loosening them hides the failure from review.
+
+## Off Limits
+- Don't push, merge, or change repository settings; leave that to the user. The repo is public, so anything pushed stays visible even after a revert.
+- Don't widen `public/manifest.json` permissions or add network calls outside `src/net/fetch-feed.ts` unless an approved spec asks for it. Minimal permissions and no persisted state are the product's promise (`.kiro/steering/product.md`).
+
 ## Minimal Workflow
 - Phase 0 (optional): `/kiro-steering`, `/kiro-steering-custom`
 - Discovery: `/kiro-discovery "idea"` — determines action path, writes brief.md + roadmap.md for multi-spec projects
