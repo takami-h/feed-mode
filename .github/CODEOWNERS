@@ -1,0 +1,24 @@
+# Files that decide what passes, and paths where a mistake is costly.
+# Solo repo: code owner review is not required by branch protection, but
+# this list tells reviewers (human and Claude) where to look hardest.
+
+# What passes
+/scripts/check.sh       @takami-h
+/.github/               @takami-h
+/.claude/               @takami-h
+/CLAUDE.md              @takami-h
+/REVIEW.md              @takami-h
+/eslint.config.js       @takami-h
+/vitest.config.ts       @takami-h
+/vitest.setup.ts        @takami-h
+/tsconfig.json          @takami-h
+/package.json           @takami-h
+/package-lock.json      @takami-h
+
+# What gets built (specs and steering)
+/.kiro/                 @takami-h
+
+# Extension permissions and network access
+/public/manifest.json   @takami-h
+/src/chrome/host-access.ts @takami-h
+/src/net/fetch-feed.ts  @takami-h
